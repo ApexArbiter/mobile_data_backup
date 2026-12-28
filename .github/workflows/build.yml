@@ -64,6 +64,10 @@ jobs:
       - name: Pack Python and all libraries into the app
         run: python scripts/bundle_python.py
 
+      - name: Check direct phone-file reading (Windows)
+        if: matrix.name == 'windows'
+        run: src-tauri/python/python.exe -I scripts/win_selftest.py
+
       - name: Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 

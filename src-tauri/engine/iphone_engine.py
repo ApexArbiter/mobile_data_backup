@@ -24,6 +24,8 @@ from pathlib import Path
 
 GB = 1024 ** 3
 CHUNK = 4 * 1024 * 1024
+KNOWN_EXT = {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.gif', '.bmp', '.dng', '.raw', '.mp4', '.mov',
+             '.3gp', '.mkv', '.webm', '.avi', '.m4v', '.tif', '.tiff'}
 SKIP_NAMES = {'not-copied.csv'}
 KINDS = {
     'photo': {'.heic', '.heif', '.jpg', '.jpeg', '.png', '.dng', '.gif', '.tif', '.tiff', '.webp', '.bmp'},
@@ -51,6 +53,10 @@ class DriveLost(Exception):
 
 class PhoneError(Exception):
     """A phone problem, with a message for the user."""
+
+
+class StreamUnavailable(Exception):
+    """Windows could not open a phone file for direct reading."""
 
 
 class PhoneLost(PhoneError):
@@ -384,6 +390,7 @@ class LinuxMtp:
 
     def scan(self):
         out = []
+        tick = ScanTick()
         for st in self.stores:
             try:
                 tops = [d for d in st.iterdir() if d.name.lower() in MEDIA_TOP and d.is_dir()]
@@ -401,8 +408,7 @@ class LinuxMtp:
                         except OSError:
                             continue
                         out.append((p, s.st_size, s.st_mtime))
-                        if len(out) % 500 == 0:
-                            emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+                        tick.maybe(len(out))
         if not out and not any(Path(s).exists() for s in self.stores):
             raise PhoneLost('The phone was disconnected. Plug it in again and unlock it.')
         return out
@@ -426,6 +432,57 @@ class LinuxMtp:
                     if not chunk:
                         break
                     disk(fout.write, chunk)
+
+
+class ScanTick:
+    """Sends the 'files found so far' count a few times a second while the phone is listed."""
+
+    def __init__(self):
+        self.last = 0.0
+        emit('scan', stage='originals', folder=0, folders=1, files=0)
+
+    def maybe(self, n):
+        now = time.time()
+        if now - self.last >= 0.3:
+            self.last = now
+            emit('scan', stage='originals', folder=0, folders=1, files=n)
+
+
+_WINCOM = None
+
+
+def win_com():
+    """Windows COM pieces to read a phone file straight into the app (no Windows copy window)."""
+    global _WINCOM
+    if _WINCOM:
+        return _WINCOM
+    import ctypes
+    from ctypes import c_void_p, c_ulong, c_wchar_p, POINTER, HRESULT
+    from comtypes import GUID, IUnknown, COMMETHOD
+
+    class IStream(IUnknown):  # only Read is used; it is the first method after IUnknown
+        _iid_ = GUID('{0000000C-0000-0000-C000-000000000046}')
+        _methods_ = [COMMETHOD([], HRESULT, 'Read',
+                               (['in'], c_void_p, 'pv'), (['in'], c_ulong, 'cb'),
+                               (['in'], POINTER(c_ulong), 'pcbRead'))]
+
+    class IShellItem(IUnknown):  # only BindToHandler is used; it is the first method after IUnknown
+        _iid_ = GUID('{43826D1E-E718-42EE-BC55-A1E261C37BFE}')
+        _methods_ = [COMMETHOD([], HRESULT, 'BindToHandler',
+                               (['in'], c_void_p, 'pbc'), (['in'], POINTER(GUID), 'bhid'),
+                               (['in'], POINTER(GUID), 'riid'), (['in'], POINTER(POINTER(IStream)), 'ppv'))]
+
+    create = ctypes.windll.shell32.SHCreateItemFromParsingName
+    create.argtypes = [c_wchar_p, c_void_p, POINTER(GUID), POINTER(POINTER(IShellItem))]
+    create.restype = HRESULT
+
+    class W:
+        pass
+    w = W()
+    w.ctypes, w.IStream, w.IShellItem, w.create = ctypes, IStream, IShellItem, create
+    w.BHID_Stream = GUID('{1CEBB3AB-7C10-499A-A417-92CA16C4CB83}')
+    _WINCOM = w
+    return w
 
 
 class WindowsMtp:
@@ -502,6 +559,7 @@ class WindowsMtp:
 
     def _scan(self):
         out, bad = [], []
+        tick = ScanTick()
 
         def walk(folder, path):
             for it in folder.Items():
@@ -512,8 +570,10 @@ class WindowsMtp:
                     if it.IsFolder:
                         walk(it.GetFolder, path + '/' + name)
                         continue
-                    # Windows may hide the extension in Name: take the real file name
-                    real = str(self._prop(it, 'System.FileName') or name)
+                    # Windows may hide the extension in Name: only then ask for the real file name (slow on phones)
+                    real = name
+                    if Path(name).suffix.lower() not in KNOWN_EXT:
+                        real = str(self._prop(it, 'System.FileName') or name)
                     if '.' not in real:
                         ext = self._prop(it, 'System.FileExtension')
                         if ext:
@@ -536,8 +596,7 @@ class WindowsMtp:
                     key = path + '/' + real
                     self.items[key] = it
                     out.append((key, size, ts))
-                    if len(out) % 500 == 0:
-                        emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+                    tick.maybe(len(out))
                 except Exception as e:  # one odd file must not stop the whole list
                     bad.append(f'{path}: {type(e).__name__}: {e}')
 
@@ -556,12 +615,52 @@ class WindowsMtp:
             emit('log', text=f'Phone read error: {type(e).__name__}: {e}')
             raise PhoneLost(f'Could not read the phone ({type(e).__name__}: {str(e)[:120]}). Unlock it and check the cable.')
 
+    def _read_stream(self, key, part):
+        """Read the phone file straight into part, chunk by chunk (runs on the COM thread)."""
+        w = win_com()
+        ct = w.ctypes
+        it = self.items[key]
+        try:
+            item = ct.POINTER(w.IShellItem)()
+            w.create(str(it.Path), None, ct.byref(w.IShellItem._iid_), ct.byref(item))
+            stream = ct.POINTER(w.IStream)()
+            item.BindToHandler(None, ct.byref(w.BHID_Stream), ct.byref(w.IStream._iid_), ct.byref(stream))
+        except Exception as e:
+            raise StreamUnavailable(f'{type(e).__name__}: {e}')
+        buf = ct.create_string_buffer(CHUNK)
+        got = ct.c_ulong(0)
+        with disk(open, part, 'wb') as fout:
+            while True:
+                got.value = 0
+                try:
+                    stream.Read(ct.addressof(buf), CHUNK, ct.byref(got))
+                except Exception as e:
+                    raise PhoneLost(f'The phone stopped answering ({type(e).__name__}). Unlock it and check the cable.')
+                if not got.value:
+                    break
+                disk(fout.write, ct.string_at(buf, got.value))
+
     def _copy(self, key, tmpdir):
         it = self.items[key]
         folder = self.shell.NameSpace(str(tmpdir))
-        folder.CopyHere(it, 4 | 16 | 512 | 1024)  # no progress window, yes to all, no questions, no error window
+        folder.CopyHere(it, 4 | 16 | 512 | 1024)
 
     def read_to(self, src, part, size, prog):
+        if getattr(self, 'stream_ok', True):
+            try:
+                self._call(self._read_stream, src, part)
+                self.stream_ok = True
+                return
+            except StreamUnavailable as e:
+                if getattr(self, 'stream_ok', None) is True:
+                    # it worked for earlier files: this one failing means the phone went away
+                    raise PhoneLost('Could not open the file on the phone. Unlock it and check the cable.')
+                emit('log', text=f'Direct reading is not possible on this PC ({e}); using the Windows copy instead.')
+                self.stream_ok = False
+        self._read_copyhere(src, part, size)
+
+    def _read_copyhere(self, src, part, size):
+        """Last resort: Windows' own copy (may show the Windows copy window)."""
         tmpdir = part.parent / ('.abk-' + part.stem[:40] + '-tmp')
         disk(tmpdir.mkdir, parents=True, exist_ok=True)
         real = src.rsplit('/', 1)[-1]
@@ -571,14 +670,13 @@ class WindowsMtp:
                 self._call(self._copy, src, tmpdir)
             except Exception as e:
                 raise PhoneLost(f'Could not copy from the phone ({type(e).__name__}). Unlock it and check the cable.')
-            # Windows copies in the background: wait until the whole file is there
             last, still = -1, time.time()
             while True:
                 n = got.stat().st_size if got.exists() else -1
                 if n == size:
                     try:
                         with open(got, 'ab'):
-                            break  # the copy has let go of the file
+                            break
                     except OSError:
                         pass
                 if n != last:
