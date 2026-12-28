@@ -3,6 +3,14 @@
 Every version of Photo Backup. The newest is at the top.
 Version numbers follow MAJOR.MINOR.PATCH: a bigger MINOR adds features, a bigger PATCH only fixes things.
 
+## [1.5.0] - 2026-12-28
+
+### Changed
+- **New name: Android & iPhone Backup.** Installing it replaces the old "iPhone Photo Backup"; your settings are kept.
+- **Android works without developer options.** The phone only needs to be set to **File transfer** (the USB notification on the phone), the same as copying files in File Explorer. USB debugging is still there as an advanced choice in Settings.
+- **Everything is included.** Python and every library come inside the installer, so nothing has to be downloaded or installed by hand. (Windows iPhone users still need Apple's free "Apple Devices" driver, which Apple doesn't allow to be bundled; the app has a button for it.)
+- Video thumbnails in the Library are now made by the app window itself, which makes the installer much smaller.
+
 ## [1.4.1] - 2026-12-28
 
 ### Fixed
