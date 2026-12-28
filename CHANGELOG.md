@@ -3,6 +3,18 @@
 Every version of Photo Backup. The newest is at the top.
 Version numbers follow MAJOR.MINOR.PATCH: a bigger MINOR adds features, a bigger PATCH only fixes things.
 
+## [1.6.0] - 2026-12-28
+
+### Added
+- **Free up space on the phone.** In Library, press **Select** (or **Free up phone**). Photos still on the phone get a phone badge. Tap, drag across, Shift-click or select a whole month, then **Delete from phone**.
+  - Only files whose backup copy is complete can be deleted: same name and size, and the app reads the whole backup copy back right before deleting the phone copy. Anything it is not sure about stays on the phone.
+  - A clear list of what will be deleted, and nothing happens until you tick "I understand".
+  - Android (File transfer or USB debugging): deleted by the app. iPhone: Apple only lets the iPhone itself delete photos properly, so the app shows exactly what is backed up and how to delete it in Photos.
+  - Your backup is never touched.
+
+### Fixed
+- Videos in the viewer: the sound no longer starts before the picture and the picture no longer freezes at the start. The video starts once enough of it is loaded.
+
 ## [1.5.2] - 2026-12-28
 
 ### Fixed
