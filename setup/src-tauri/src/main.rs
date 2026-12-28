@@ -1,4 +1,4 @@
-//! Setup for iPhone Photo Backup: a dark, animated installer.
+//! Setup for Android & iPhone Backup: a dark, animated installer.
 //! It carries the app installer inside and runs it:
 //!   Linux:   pkexec apt-get install ./app.deb   (asks for the password in a system window)
 //!   Windows: the app's own setup, silently, just for this user (no admin needed)
@@ -13,7 +13,10 @@ use tauri::{AppHandle, Emitter};
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.bin"));
 const APP_VERSION: &str = env!("APP_VERSION");
 #[cfg(target_os = "linux")]
-const PKG: &str = "i-phone-photo-backup";
+const PKG: &str = "android-and-i-phone-backup";
+/// The app's earlier name; the new package replaces it.
+#[cfg(target_os = "linux")]
+const OLD_PKG: &str = "i-phone-photo-backup";
 
 #[derive(Serialize)]
 struct Info {
@@ -31,11 +34,19 @@ fn step(app: &AppHandle, pct: u32, text: &str) {
 
 #[cfg(target_os = "windows")]
 fn win_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("iPhone Photo Backup"))
+    dirs::data_local_dir().map(|d| d.join("Android and iPhone Backup"))
+}
+/// Where the app was installed under its earlier name.
+#[cfg(target_os = "windows")]
+fn old_win_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("iPhone Photo Backup")).filter(|d| d.join("uninstall.exe").exists())
 }
 #[cfg(target_os = "windows")]
 fn win_exe() -> Option<PathBuf> {
-    let dir = win_dir()?;
+    exe_in(win_dir()?)
+}
+#[cfg(target_os = "windows")]
+fn exe_in(dir: PathBuf) -> Option<PathBuf> {
     std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).find(|p| {
         let n = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         n.ends_with(".exe") && !n.starts_with("uninstall")
@@ -45,16 +56,18 @@ fn win_exe() -> Option<PathBuf> {
 fn installed() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        let out = Command::new("dpkg-query").args(["-W", "-f=${Status} ${Version}", PKG]).output().ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).to_string();
-        if out.status.success() && s.contains("install ok installed") {
-            return Some(s.rsplit(' ').next().unwrap_or("").to_string());
+        for pkg in [PKG, OLD_PKG] {
+            let Ok(out) = Command::new("dpkg-query").args(["-W", "-f=${Status} ${Version}", pkg]).output() else { continue };
+            let s = String::from_utf8_lossy(&out.stdout).to_string();
+            if out.status.success() && s.contains("install ok installed") {
+                return Some(s.rsplit(' ').next().unwrap_or("").to_string());
+            }
         }
         None
     }
     #[cfg(target_os = "windows")]
     {
-        win_exe().map(|_| String::new())
+        win_exe().or_else(|| old_win_dir().and_then(exe_in)).map(|_| String::new())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     None
@@ -76,7 +89,7 @@ fn unpack(name: &str) -> Result<PathBuf, String> {
     if PAYLOAD.is_empty() {
         return Err("This setup file is empty: it was built without the app inside.".into());
     }
-    let dir = std::env::temp_dir().join(format!("iphone-photo-backup-setup-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("android-iphone-backup-setup-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = dir.join(name);
@@ -118,13 +131,13 @@ fn install(app: AppHandle) -> Result<(), String> {
     step(&app, 5, "Preparing files…");
     #[cfg(target_os = "linux")]
     {
-        let deb = unpack("iphone-photo-backup.deb")?;
+        let deb = unpack("android-iphone-backup.deb")?;
         step(&app, 12, "Waiting for your password…");
         let marks = [
             ("Reading package lists", 25, "Checking your system…"),
             ("Building dependency tree", 32, "Checking your system…"),
-            ("The following", 40, "Getting the iPhone driver ready…"),
-            ("Get:", 45, "Downloading the iPhone driver…"),
+            ("The following", 40, "Getting the phone drivers ready…"),
+            ("Get:", 45, "Downloading the phone drivers…"),
             ("Unpacking", 62, "Copying the app…"),
             ("Setting up", 82, "Setting up…"),
             ("Processing triggers", 93, "Adding it to the app menu…"),
@@ -139,7 +152,7 @@ fn install(app: AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let exe = unpack("iphone-photo-backup-setup.exe")?;
+        let exe = unpack("android-iphone-backup-setup.exe")?;
         step(&app, 30, "Installing… this takes a moment");
         let status = Command::new(&exe).arg("/S").status().map_err(|e| e.to_string())?;
         let _ = std::fs::remove_dir_all(exe.parent().unwrap());
@@ -149,6 +162,11 @@ fn install(app: AppHandle) -> Result<(), String> {
         step(&app, 90, "Adding it to the Start menu…");
         if win_exe().is_none() {
             return Err("Setup finished, but the app was not found where expected.".into());
+        }
+        // remove the copy installed under the app's earlier name (its settings are kept)
+        if let Some(old) = old_win_dir() {
+            step(&app, 95, "Removing the old version…");
+            let _ = Command::new(old.join("uninstall.exe")).arg("/S").status();
         }
     }
     step(&app, 100, "Done");
@@ -161,12 +179,20 @@ fn uninstall(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let marks = [("Removing", 60, "Removing the app…"), ("Processing triggers", 90, "Cleaning up the app menu…")];
-        run_with_steps(&app, Command::new("pkexec").args(["apt-get", "remove", "-y", PKG]), &marks)?;
+        let pkgs: Vec<&str> = [PKG, OLD_PKG]
+            .into_iter()
+            .filter(|p| Command::new("dpkg-query").args(["-W", p]).output().map(|o| o.status.success()).unwrap_or(false))
+            .collect();
+        run_with_steps(&app, Command::new("pkexec").args(["apt-get", "remove", "-y"]).args(&pkgs), &marks)?;
     }
     #[cfg(target_os = "windows")]
     {
         step(&app, 30, "Removing the app…");
-        let un = win_dir().map(|d| d.join("uninstall.exe")).filter(|p| p.exists()).ok_or("The app's uninstaller was not found.")?;
+        let un = win_dir()
+            .map(|d| d.join("uninstall.exe"))
+            .filter(|p| p.exists())
+            .or_else(|| old_win_dir().map(|d| d.join("uninstall.exe")))
+            .ok_or("The app's uninstaller was not found.")?;
         let st = Command::new(&un).arg("/S").status().map_err(|e| e.to_string())?;
         if !st.success() {
             return Err("The uninstaller did not finish.".into());
@@ -186,7 +212,7 @@ fn uninstall(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn launch() -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    let r = Command::new("setsid").arg("iphone-photo-backup").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let r = Command::new("setsid").arg("android-iphone-backup").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     #[cfg(target_os = "windows")]
     let r = match win_exe() {
         Some(p) => Command::new(p).spawn(),

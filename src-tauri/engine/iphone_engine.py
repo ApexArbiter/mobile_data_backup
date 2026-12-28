@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-# iPhone Photo Backup engine.
-# Copies photos and videos from an iPhone (or an Android phone, with --source android) over the cable.
+# Android & iPhone Backup engine.
+# Copies photos and videos from an iPhone or an Android phone over the cable.
+# Android: normal File transfer (MTP) by default; USB debugging (adb) only as an advanced choice.
 # It only READS from the phone and never deletes anything, on the phone or on the drive
 # (the one exception: its own unfinished "*.part" temp file when a copy is stopped).
 # It never opens or decodes a photo: it works with file names, sizes and dates only.
 # Every message is one JSON object per line on stdout, for the app to read.
 #
-#   iphone_engine.py [--source iphone|android] [--adb PATH] info
+#   iphone_engine.py [--source iphone|android] [--android-mode mtp|adb] [--adb PATH] info
 #   iphone_engine.py pair
 #   iphone_engine.py media  [filters]
 #   iphone_engine.py copy   --dest FOLDER [--mount MOUNTPOINT] [--test N] [--workers N] [filters]
@@ -295,8 +296,364 @@ class AndroidSource:
             prog.inflight.discard(part)
 
 
+# ---------------------------------------------------------------- Android, normal "File transfer" (MTP)
+# No developer options needed: the phone only has to be set to "File transfer" and unlocked.
+# Linux: the desktop (gvfs) shows the phone as a folder; we read it like a folder.
+# Windows: the phone is read through Windows' own "This PC" (Shell) the same way File Explorer does.
+
+MEDIA_TOP = ('dcim', 'pictures', 'movies')
+
+
+def gvfs_root():
+    return Path(os.environ.get('ABK_GVFS') or f'/run/user/{os.getuid()}/gvfs')
+
+
+def mtp_mounts():
+    root = gvfs_root()
+    try:
+        return sorted(p for p in root.iterdir() if p.name.startswith('mtp:') or p.name.startswith('gphoto2:'))
+    except OSError:
+        return []
+
+
+def gio_try_mount():
+    """Ask the desktop to open any phone that is in File transfer mode but not opened yet."""
+    if os.environ.get('ABK_GVFS') or not shutil.which('gio'):
+        return
+    try:
+        out = subprocess.run(['gio', 'mount', '-li'], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    for uri in set(re.findall(r'activation_root=(mtp://\S+)', out)):
+        try:
+            subprocess.run(['gio', 'mount', uri], capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def gio_name(path):
+    try:
+        out = subprocess.run(['gio', 'info', '-a', 'standard::display-name', str(path)],
+                             capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r'standard::display-name:\s*(.+)', out)
+        return m[1].strip() if m else ''
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+class LinuxMtp:
+    """The phone as a folder under /run/user/<uid>/gvfs/mtp:host=..."""
+
+    def find(self):
+        mounts = mtp_mounts()
+        if not mounts:
+            gio_try_mount()
+            for _ in range(6):
+                mounts = mtp_mounts()
+                if mounts:
+                    break
+                time.sleep(0.5)
+        if not mounts:
+            return None, 'no_device'
+        m = mounts[0]
+        try:
+            stores = [s for s in m.iterdir() if s.is_dir()]
+        except OSError:
+            stores = []
+        name = gio_name(m)
+        if not name or name.startswith(('mtp:', 'gphoto2:')):
+            host = re.sub(r'^\w+:host=', '', m.name).split('_')
+            if len(host) > 1 and re.search(r'\d', host[-1]) and len(host[-1]) >= 6:
+                host = host[:-1]  # the serial number
+            words = []
+            for w in host:
+                if not words or w.lower() != words[-1].lower():
+                    words.append(w)
+            name = ' '.join(words)
+        info = {'name': name or 'Android phone', 'model': name, 'kind': 'android', 'mode': 'mtp'}
+        if not stores:  # a locked phone shows no storage
+            return {**info, 'connected': True, 'paired': False}, 'locked'
+        try:
+            u = shutil.disk_usage(stores[0])
+            if u.total:
+                info['phone_total'], info['phone_free'] = u.total, u.free
+        except OSError:
+            pass
+        self.stores = stores
+        return {**info, 'connected': True, 'paired': True}, None
+
+    def scan(self):
+        out = []
+        for st in self.stores:
+            try:
+                tops = [d for d in st.iterdir() if d.name.lower() in MEDIA_TOP and d.is_dir()]
+            except OSError as e:
+                raise PhoneLost(f'Could not read the phone ({e}). Unlock it and check the cable.')
+            for top in tops:
+                for dirpath, dirnames, filenames in os.walk(top, onerror=None):
+                    dirnames[:] = [d for d in dirnames if not d.startswith('.')]
+                    for fn in filenames:
+                        if fn.startswith('.'):
+                            continue
+                        p = os.path.join(dirpath, fn)
+                        try:
+                            s = os.stat(p)
+                        except OSError:
+                            continue
+                        out.append((p, s.st_size, s.st_mtime))
+                        if len(out) % 500 == 0:
+                            emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+        if not out and not any(Path(s).exists() for s in self.stores):
+            raise PhoneLost('The phone was disconnected. Plug it in again and unlock it.')
+        return out
+
+    def read_to(self, src, part, size, prog):
+        try:
+            fin = open(src, 'rb')
+        except OSError as e:
+            raise PhoneLost(f'Could not read from the phone ({e.strerror or e}). Unlock it and check the cable.')
+        with fin:
+            try:
+                fout = disk(open, part, 'wb')
+            except DriveLost:
+                raise
+            with fout:
+                while True:
+                    try:
+                        chunk = fin.read(CHUNK)
+                    except OSError as e:
+                        raise PhoneLost(f'The phone stopped answering ({e.strerror or e}). Unlock it and check the cable.')
+                    if not chunk:
+                        break
+                    disk(fout.write, chunk)
+
+
+class WindowsMtp:
+    """The phone through Windows' Shell (the same view as File Explorer > This PC)."""
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import comtypes  # noqa: F401  (Windows only, installed by the app)
+
+        def init():
+            import comtypes as c
+            c.CoInitialize()
+        self.pool = ThreadPoolExecutor(max_workers=1, initializer=init)  # COM objects stay on one thread
+        self.items = {}
+
+    def _call(self, fn, *a):
+        return self.pool.submit(fn, *a).result()
+
+    def _find(self):
+        import comtypes.client
+        self.shell = comtypes.client.CreateObject('Shell.Application', dynamic=True)
+        pc = self.shell.NameSpace(17)  # This PC
+        phones = []
+        for it in pc.Items():
+            path = str(it.Path or '')
+            if not it.IsFileSystem and '\\\\?\\' in path and 'usb#' in path.lower():
+                phones.append(it)
+        if not phones:
+            return None, 'no_device'
+        ph = phones[0]
+        info = {'name': str(ph.Name), 'model': str(ph.Name), 'kind': 'android', 'mode': 'mtp'}
+        stores = [s for s in ph.GetFolder.Items() if s.IsFolder]
+        if not stores:
+            return {**info, 'connected': True, 'paired': False}, 'locked'
+        try:
+            cap = stores[0].ExtendedProperty('System.Capacity')
+            free = stores[0].ExtendedProperty('System.FreeSpace')
+            if cap:
+                info['phone_total'], info['phone_free'] = int(cap), int(free or 0)
+        except Exception:
+            pass
+        self.stores = stores
+        return {**info, 'connected': True, 'paired': True}, None
+
+    def find(self):
+        return self._call(self._find)
+
+    def _scan(self):
+        out = []
+
+        def walk(folder, path):
+            for it in folder.Items():
+                name = str(it.Name)
+                if name.startswith('.'):
+                    continue
+                if it.IsFolder:
+                    walk(it.GetFolder, path + '/' + name)
+                    continue
+                key = path + '/' + name
+                # Windows may hide the extension in Name: take it from the real file name
+                real = str(it.ExtendedProperty('System.FileName') or name)
+                key = path + '/' + real
+                size = int(it.Size or 0)
+                md = it.ModifyDate
+                ts = md.timestamp() if hasattr(md, 'timestamp') else time.time()
+                self.items[key] = it
+                out.append((key, size, ts))
+                if len(out) % 500 == 0:
+                    emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+
+        for st in self.stores:
+            for top in st.GetFolder.Items():
+                if top.IsFolder and str(top.Name).lower() in MEDIA_TOP:
+                    walk(top.GetFolder, str(st.Name) + '/' + str(top.Name))
+        return out
+
+    def scan(self):
+        try:
+            return self._call(self._scan)
+        except Exception as e:
+            raise PhoneLost(f'Could not read the phone ({type(e).__name__}). Unlock it and check the cable.')
+
+    def _copy(self, key, tmpdir):
+        it = self.items[key]
+        folder = self.shell.NameSpace(str(tmpdir))
+        folder.CopyHere(it, 4 | 16 | 512 | 1024)  # no progress window, yes to all, no questions, no error window
+
+    def read_to(self, src, part, size, prog):
+        tmpdir = part.parent / ('.abk-' + part.stem[:40] + '-tmp')
+        disk(tmpdir.mkdir, parents=True, exist_ok=True)
+        real = src.rsplit('/', 1)[-1]
+        got = tmpdir / real
+        try:
+            try:
+                self._call(self._copy, src, tmpdir)
+            except Exception as e:
+                raise PhoneLost(f'Could not copy from the phone ({type(e).__name__}). Unlock it and check the cable.')
+            # Windows copies in the background: wait until the whole file is there
+            last, still = -1, time.time()
+            while True:
+                n = got.stat().st_size if got.exists() else -1
+                if n == size:
+                    try:
+                        with open(got, 'ab'):
+                            break  # the copy has let go of the file
+                    except OSError:
+                        pass
+                if n != last:
+                    last, still = n, time.time()
+                elif time.time() - still > 120:
+                    raise PhoneLost('The phone stopped sending this file. Unlock it and check the cable.')
+                time.sleep(0.2)
+            disk(os.replace, got, part)
+        finally:
+            try:  # remove only our own temp file and our own empty temp folder
+                if got.exists():
+                    got.unlink()
+                tmpdir.rmdir()
+            except OSError:
+                pass
+
+
+def mtp_backend():
+    return WindowsMtp() if sys.platform == 'win32' else LinuxMtp()
+
+
+class MtpSource:
+    def __init__(self, a):
+        self.a = a
+
+    async def __aenter__(self):
+        try:
+            self.be = mtp_backend()
+        except ImportError:
+            raise PhoneError('A part of the app is missing. Press "Download app libraries" at the top.')
+        info, problem = await asyncio.to_thread(self.be.find)
+        if problem:
+            raise PhoneError(MTP_HELP[problem])
+        self.info = info
+        emit('device', **info)
+        return self
+
+    async def __aexit__(self, *exc):
+        pass
+
+    async def scan(self, edited=True):
+        emit('scan', stage='originals', folder=0, folders=1, files=0)
+        raw = await asyncio.to_thread(self.be.scan)
+        files = []
+        for path, size, mtime in raw:
+            folder, name = path.replace('\\', '/').rsplit('/', 1)
+            mod = datetime.fromtimestamp(mtime)
+            born = date_from_name(name) or mod
+            files.append((path, folder.rsplit('/', 1)[-1], name, size, born, mod, False))
+        files.sort()
+        emit('scanned', files=len(files), originals=len(files), edited=0, bytes=sum(f[3] for f in files), folders=1)
+        return files
+
+    async def copy(self, job, prog, drive_ok):
+        p, target, size, mod = job
+        if not drive_ok():
+            raise DriveLost('the drive was disconnected')
+        disk(target.parent.mkdir, parents=True, exist_ok=True)
+        part = target.with_name(target.name + '.part')
+        prog.inflight.add(part)
+        try:
+            await asyncio.to_thread(self.be.read_to, p, part, size, prog)
+            got = disk(part.stat).st_size
+            if got != size:
+                raise ValueError(f'got {got} of {size} bytes')
+            disk(os.replace, part, target)
+            disk(os.utime, target, (mod.timestamp(), mod.timestamp()))
+            prog.b += size
+            prog.n += 1
+        except BaseException:
+            try:  # remove our own unfinished temp file, never anything else
+                part.unlink()
+            except OSError:
+                pass
+            if not drive_ok():
+                raise DriveLost('the drive was disconnected')
+            raise
+        finally:
+            prog.inflight.discard(part)
+
+
+MTP_HELP = {
+    'no_device': 'No Android phone found. Plug it in with a cable, unlock it, then on the phone tap the '
+                 '"USB" notification and choose "File transfer".',
+    'locked': 'Unlock the Android phone. If it asks "Allow access to phone data?", tap Allow.',
+}
+
+
+async def cmd_info_mtp(a):
+    try:
+        be = mtp_backend()
+    except ImportError:
+        emit('device', connected=False, paired=False, problem='no_lib', kind='android', mode='mtp')
+        return 0
+    info, problem = await asyncio.to_thread(be.find)
+    if problem == 'no_device':
+        emit('device', connected=False, paired=False, problem=problem, kind='android', mode='mtp')
+    else:
+        emit('device', **{**info, 'problem': problem})
+    return 0
+
+
+async def cmd_pair_mtp(a):
+    for _ in range(45):
+        try:
+            be = mtp_backend()
+        except ImportError:
+            emit('pair', status='timeout')
+            return 1
+        info, problem = await asyncio.to_thread(be.find)
+        if not problem:
+            emit('pair', status='trusted', **info)
+            return 0
+        emit('pair', status='waiting', detail=problem)
+        await asyncio.sleep(2)
+    emit('pair', status='timeout')
+    return 1
+
+
 def source(a):
-    return AndroidSource(a) if a.source == 'android' else IphoneSource(a)
+    if a.source == 'android':
+        return AndroidSource(a) if a.android_mode == 'adb' else MtpSource(a)
+    return IphoneSource(a)
 
 
 # ---------------------------------------------------------------- info / pair
@@ -331,12 +688,15 @@ async def cmd_pair_android(a):
 
 async def cmd_info(a):
     if a.source == 'android':
-        return await cmd_info_android(a)
+        return await (cmd_info_mtp(a) if a.android_mode == 'mtp' else cmd_info_android(a))
     from pymobiledevice3.usbmux import list_devices
     try:
         devs = await list_devices()
     except Exception as e:
-        emit('device', connected=False, problem='usbmuxd', detail=type(e).__name__)
+        if sys.platform.startswith('linux') and any(os.path.exists(p) for p in ('/usr/sbin/usbmuxd', '/usr/bin/usbmuxd', '/sbin/usbmuxd')):
+            emit('device', connected=False)  # Linux starts the driver only when an iPhone is plugged in
+        else:
+            emit('device', connected=False, problem='usbmuxd', detail=type(e).__name__)
         return 0
     if not [d for d in devs if d.connection_type == 'USB']:
         emit('device', connected=False)
@@ -362,7 +722,7 @@ async def cmd_info(a):
 
 async def cmd_pair(a):
     if a.source == 'android':
-        return await cmd_pair_android(a)
+        return await (cmd_pair_mtp(a) if a.android_mode == 'mtp' else cmd_pair_android(a))
     last = ''
     for _ in range(40):
         try:
@@ -886,6 +1246,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--source', default='iphone', choices=['iphone', 'android'])
     ap.add_argument('--adb')
+    ap.add_argument('--android-mode', default='mtp', choices=['mtp', 'adb'])
     sub = ap.add_subparsers(dest='cmd', required=True)
     g = sub.add_parser('get-adb')
     g.add_argument('--dir', required=True)

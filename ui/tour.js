@@ -6,9 +6,9 @@
     done: '<div class="a-done"><svg><use href="#i-check"/></svg></div>',
   };
   const STEPS = [
-    { art: 'hello', title: 'Welcome to Photo Backup', text: 'Copy every photo and video from your iPhone or Android phone to a drive or this computer, over the cable. Here is a short tour.' },
+    { art: 'hello', title: 'Welcome to Android & iPhone Backup', text: 'Copy every photo and video from your iPhone or Android phone to a drive or this computer, over the cable. Here is a short tour.' },
     { el: '#src-switch', title: 'iPhone or Android', text: 'Pick the kind of phone you have. Each one keeps its own backup folder, so they never mix.' },
-    { el: '#card-phone', title: 'Your phone', text: 'Plug in the phone and unlock it. iPhone: press Trust, then tap Trust on the phone. Android: turn on USB debugging (the steps are shown), then tap Allow.' },
+    { el: '#card-phone', title: 'Your phone', text: 'Plug in the phone and unlock it. iPhone: press Trust, then tap Trust on the phone. Android: choose “File transfer” on the phone. No settings to change.' },
     { el: '#card-dest', title: 'Where to save', text: 'Pick a USB drive or This computer, then choose the exact folder with “Choose folder…”. Backups you made before are found automatically, so nothing is copied twice.' },
     { el: '#card-compare', title: 'Phone vs backup', text: 'See what is already saved and what is new. The app compares by name, size and date.' },
     { el: '#hero', title: 'Back up', text: 'Press the big button. You see the files, size, speed and time left. You can stop at any time and continue later.' },

@@ -18,15 +18,17 @@ const PHONE_LIB: &str = "pymobiledevice3==11.83.2";
 #[derive(Default)]
 struct Running(Mutex<Option<u32>>);
 
-/// Which kind of phone the app works with now: "iphone" or "android".
+/// Which kind of phone the app works with now: "iphone" or "android",
+/// and for Android the way to reach it: "mtp" (normal File transfer) or "adb" (USB debugging).
 struct Source(Mutex<String>);
+struct AndroidMode(Mutex<String>);
 
 /// The thumbnail helper for the photo viewer (kept running while the app is open).
 #[derive(Default)]
 struct ThumbD(Mutex<Option<(std::process::Child, std::process::ChildStdin)>>);
 
 /// Libraries for the photo viewer: pictures, iPhone HEIC photos, video frames.
-const VIEWER_LIBS: [&str; 3] = ["pillow", "pillow-heif", "av"];
+const VIEWER_LIBS: [&str; 2] = ["pillow", "pillow-heif"];
 
 fn android_dir() -> PathBuf {
     env_dir().join("android")
@@ -54,7 +56,17 @@ fn env_dir() -> PathBuf {
         .join("iphone-copy-tool")
 }
 
+/// The Python packed inside the app (set at start), with every library already in it.
+static BUNDLED_PY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn bundled_python() -> Option<&'static PathBuf> {
+    BUNDLED_PY.get().filter(|p| p.exists())
+}
+
 fn env_python() -> PathBuf {
+    if let Some(p) = bundled_python() {
+        return p.clone();
+    }
     if cfg!(windows) {
         env_dir().join("Scripts").join("python.exe")
     } else {
@@ -118,6 +130,8 @@ fn run_engine(
     let src = app.state::<Source>().0.lock().unwrap().clone();
     if src == "android" {
         pre.extend(["--source".into(), "android".into()]);
+        let mode = app.state::<AndroidMode>().0.lock().unwrap().clone();
+        pre.extend(["--android-mode".into(), mode]);
         if let Some(a) = adb_path() {
             pre.extend(["--adb".into(), a.to_string_lossy().to_string()]);
         }
@@ -188,12 +202,55 @@ struct EnvStatus {
     viewer_ready: bool,
     /// Linux: udev rules that let a normal user talk to Android phones
     android_rules: bool,
+    /// Python and all libraries came inside the app
+    bundled: bool,
+    /// Android File transfer can be used (Windows needs comtypes)
+    android_ready: bool,
+    /// Windows: Apple's iPhone driver (Apple Devices or iTunes) is installed
+    apple_driver: bool,
+}
+
+/// Windows: the Apple Mobile Device service comes with "Apple Devices" or iTunes.
+fn apple_driver_present() -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let svc = quiet(Command::new("sc").args(["query", "Apple Mobile Device Service"]))
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if svc {
+        return true;
+    }
+    // Apple Devices from the Store runs its own service instead
+    quiet(Command::new("powershell").args([
+        "-NoProfile",
+        "-Command",
+        "if (Get-AppxPackage -Name AppleInc.AppleDevices) { exit 0 } else { exit 1 }",
+    ]))
+    .output()
+    .map(|o| o.status.success())
+    .unwrap_or(false)
+}
+
+/// Windows: open the Microsoft Store page of Apple Devices (Apple's free iPhone driver).
+#[tauri::command]
+fn get_apple_driver() -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    quiet(Command::new("cmd").args(["/C", "start", "", "ms-windows-store://pdp/?ProductId=9NP83LWLPZ9K"]))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 fn env_check() -> EnvStatus {
-    let python = ok(Command::new(system_python()).arg("--version"));
+    let bundled = bundled_python().is_some();
+    let python = bundled || ok(Command::new(system_python()).arg("--version"));
     let venv = cfg!(windows)
+        || bundled
         || env_python().exists()
         || (python && ok(Command::new(system_python()).args(["-c", "import ensurepip"])));
     let usbmuxd = if cfg!(target_os = "linux") {
@@ -205,12 +262,22 @@ fn env_check() -> EnvStatus {
     };
     let python_ready = env_python().exists();
     let engine_ready = python_ready && ok(Command::new(env_python()).args(["-I", "-c", "import pymobiledevice3"]));
-    let viewer_ready = python_ready && ok(Command::new(env_python()).args(["-I", "-c", "import PIL, pillow_heif, av"]));
+    let viewer_ready = python_ready && ok(Command::new(env_python()).args(["-I", "-c", "import PIL, pillow_heif"]));
     let android_rules = !cfg!(target_os = "linux")
         || ["/usr/lib/udev/rules.d/51-android.rules", "/lib/udev/rules.d/51-android.rules", "/etc/udev/rules.d/51-android.rules"]
             .iter()
             .any(|p| Path::new(p).exists());
+    let android_ready = python_ready
+        && (if cfg!(windows) {
+            ok(Command::new(env_python()).args(["-I", "-c", "import comtypes"]))
+        } else {
+            true
+        });
+    let apple_driver = !cfg!(windows) || apple_driver_present();
     EnvStatus {
+        bundled,
+        android_ready,
+        apple_driver,
         os: std::env::consts::OS,
         python,
         venv,
@@ -249,6 +316,9 @@ fn install_system_deps() -> Result<String, String> {
 fn setup_engine(app: AppHandle) -> Result<(), String> {
     let mut pkgs = vec![PHONE_LIB];
     pkgs.extend(VIEWER_LIBS);
+    if cfg!(windows) {
+        pkgs.push("comtypes");
+    }
     pip_install(&app, &pkgs, "the iPhone and photo viewer libraries")
 }
 
@@ -310,11 +380,18 @@ fn pip_install(app: &AppHandle, pkgs: &[&str], what: &str) -> Result<(), String>
 // ------------------------------------------------------------------ phone kind + Android tools
 
 #[tauri::command]
-fn set_source(source: State<'_, Source>, running: State<'_, Running>, kind: String) -> Result<(), String> {
+fn set_source(
+    source: State<'_, Source>,
+    amode: State<'_, AndroidMode>,
+    running: State<'_, Running>,
+    kind: String,
+    mode: Option<String>,
+) -> Result<(), String> {
     if running.0.lock().unwrap().is_some() {
         return Err("Wait until the backup is finished.".into());
     }
     *source.0.lock().unwrap() = if kind == "android" { "android".into() } else { "iphone".into() };
+    *amode.0.lock().unwrap() = if mode.as_deref() == Some("adb") { "adb".into() } else { "mtp".into() };
     Ok(())
 }
 
@@ -933,6 +1010,14 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
         .manage(Source(Mutex::new("iphone".into())))
+        .manage(AndroidMode(Mutex::new("mtp".into())))
+        .setup(|app| {
+            let exe = if cfg!(windows) { "python/python.exe" } else { "python/bin/python3" };
+            if let Ok(p) = app.path().resolve(exe, BaseDirectory::Resource) {
+                let _ = BUNDLED_PY.set(p);
+            }
+            Ok(())
+        })
         .manage(ThumbD::default())
         .on_window_event(|window, event| {
             // closing the window stops a running copy cleanly instead of leaving it running unseen
@@ -951,6 +1036,7 @@ pub fn run() {
             pair_device,
             list_drives,
             set_source,
+            get_apple_driver,
             setup_android,
             install_android_rules,
             setup_viewer,

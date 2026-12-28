@@ -63,8 +63,8 @@ async function run(kind) {
     } else {
       $('done-title').textContent = 'All set!';
       $('done-text').textContent = info.os === 'windows'
-        ? 'iPhone Photo Backup is installed. You can find it in the Start menu.'
-        : 'iPhone Photo Backup is installed. You can find it in your app menu.';
+        ? 'Android & iPhone Backup is installed. You can find it in the Start menu.'
+        : 'Android & iPhone Backup is installed. You can find it in your app menu.';
       $('launch-row').classList.remove('hidden');
       confetti();
     }
@@ -123,7 +123,7 @@ function confetti() {
   $('kicker').textContent = 'Version ' + info.version;
   const fine = info.os === 'windows'
     ? `Installs just for you · no admin needed · ${info.size_mb.toFixed(0)} MB`
-    : `Your password is asked once · also installs the iPhone driver if needed`;
+    : `Your password is asked once · also installs the phone drivers if needed`;
   $('fine').textContent = fine;
   if (!info.payload_ok) {
     $('btn-install').disabled = true;

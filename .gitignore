@@ -8,3 +8,6 @@ installers/
 node_modules/
 *.part
 __pycache__/
+src-tauri/python/*
+!src-tauri/python/.gitkeep
+.cache/

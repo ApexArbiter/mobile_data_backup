@@ -1,0 +1,5 @@
+# Everything the engine needs. Packed into the app's own Python by scripts/bundle_python.py.
+pymobiledevice3==11.83.2
+pillow==13.0.0
+pillow-heif==1.9.0
+comtypes==1.4.12; sys_platform == "win32"

@@ -1,4 +1,4 @@
-// iPhone Photo Backup: the window.
+// Android & iPhone Backup: the window.
 // The Library page shows the user's own backed-up photos to them; the phone itself is only read.
 'use strict';
 const T = window.__TAURI__;
@@ -19,7 +19,7 @@ const ACCENTS = {
 };
 const DEFAULTS = {
   theme: 'system', accent: 'blue', textSize: '15', motion: true,
-  source: 'iphone', layout: 'ym', folderName: 'iPhone Backup', folderNameAndroid: 'Android Backup',
+  source: 'iphone', androidMode: 'mtp', layout: 'ym', folderName: 'iPhone Backup', folderNameAndroid: 'Android Backup',
   types: { photo: true, video: true, sidecar: true, other: true }, edited: true,
   testSize: 10, workers: '2', keepAwake: true, autoVerify: true, notify: true, confirmEject: true,
   saveReport: true, reportDir: '',
@@ -100,10 +100,10 @@ function toast(text, kind = '', ms = 4000) {
   $('toasts').appendChild(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, ms);
 }
-async function msgBox(text, title = 'iPhone Photo Backup', kind = 'info') {
+async function msgBox(text, title = 'Android & iPhone Backup', kind = 'info') {
   try { await T.dialog.message(text, { title, kind }); } catch { alert(text); }
 }
-async function askBox(text, title = 'iPhone Photo Backup') {
+async function askBox(text, title = 'Android & iPhone Backup') {
   try { return await T.dialog.ask(text, { title, kind: 'warning' }); } catch { return confirm(text); }
 }
 async function notify(title, body) {
@@ -228,14 +228,18 @@ const state = {
 };
 const busy = () => state.copying || state.pairing || state.verifying || state.scanning;
 const phoneOk = () => !!(state.device && state.device.connected && state.device.paired);
-const engineFor = (e = state.env) => !!e && (S.source === 'android' ? e.python_ready && e.adb : e.engine_ready);
+const adbMode = () => S.source === 'android' && S.androidMode === 'adb';
+const engineFor = (e = state.env) => !!e && (S.source === 'android' ? (adbMode() ? e.python_ready && e.adb : e.android_ready) : e.engine_ready);
 
 // ================================================================ one-time setup
 async function checkEnv() {
   const e = await invoke('env_check');
   state.env = e;
   const items = [];
-  if (S.source === 'iphone') {
+  if (e.bundled) {
+    // Python and every library came inside the app: nothing to download
+    if (S.source === 'iphone' && e.os === 'linux') items.push([e.usbmuxd, 'iPhone driver (usbmuxd)']);
+  } else if (S.source === 'iphone') {
     if (e.os === 'linux') {
       items.push([e.usbmuxd, 'iPhone driver (usbmuxd)']);
       items.push([e.python && e.venv, 'Python 3 with venv']);
@@ -245,27 +249,35 @@ async function checkEnv() {
     items.push([e.engine_ready, 'iPhone library (pymobiledevice3)']);
   } else {
     items.push([e.os === 'linux' ? e.python && e.venv : e.python, 'Python 3']);
-    items.push([e.python_ready, 'App libraries']);
+    items.push([e.android_ready, 'App libraries']);
   }
+  if (S.source === 'iphone' && e.os === 'windows') items.push([e.apple_driver, 'Apple’s iPhone driver (the free “Apple Devices” app)']);
   const allOk = items.every(([ok]) => ok);
   $('setup').classList.toggle('hidden', allOk);
   $('setup-list').innerHTML = items.map(([ok, label]) => `<li class="${ok ? 'yes' : 'no'}">${ok ? '✓' : '✗'} ${esc(label)}</li>`).join('');
   const sysMissing = e.os === 'linux' ? (S.source === 'iphone' && !e.usbmuxd) || !e.python || !e.venv : !e.python;
+  if (e.bundled) $('setup-note').textContent = '';
   $('btn-install').classList.toggle('hidden', !(sysMissing && e.os === 'linux'));
-  $('btn-engine').classList.toggle('hidden', (S.source === 'iphone' ? e.engine_ready : e.python_ready) || sysMissing);
+  $('btn-engine').classList.toggle('hidden', e.bundled || (S.source === 'iphone' ? e.engine_ready : e.android_ready) || sysMissing);
+  $('btn-apple').classList.toggle('hidden', !(S.source === 'iphone' && e.os === 'windows' && !e.apple_driver));
   $('btn-engine').textContent = 'Download app libraries';
   $('setup-note').textContent = e.os === 'windows'
     ? (S.source === 'iphone' ? 'Windows also needs “Apple Devices” from the Microsoft Store (or iTunes) for the iPhone driver.' : 'Install Python from python.org first.')
     : sysMissing ? 'A password window will open. Needed only once.' : 'Downloads about 70 MB, once.';
+  if (e.os === 'windows' && S.source === 'iphone' && !e.apple_driver)
+    $('setup-note').textContent = 'Windows needs Apple’s free iPhone driver. Press the button, install “Apple Devices” from the Microsoft Store, then come back.';
   // Android: tools and (Linux) USB rules
   const android = S.source === 'android';
   $('android-help').classList.toggle('hidden', !android);
-  $('android-tools').classList.toggle('hidden', !android || e.adb);
-  $('android-rules').classList.toggle('hidden', !android || e.android_rules || e.os !== 'linux');
+  $('a-mtp').classList.toggle('hidden', adbMode());
+  $('a-adb').classList.toggle('hidden', !adbMode());
+  $('btn-amode').textContent = adbMode() ? 'Use normal File transfer instead' : 'Advanced: use USB debugging instead';
+  $('android-tools').classList.toggle('hidden', !adbMode() || e.adb);
+  $('android-rules').classList.toggle('hidden', !adbMode() || e.android_rules || e.os !== 'linux');
   $('btn-adb').disabled = !e.python_ready;
   $('adb-status').textContent = e.python_ready ? '' : 'Do the one-time setup at the top first.';
   $('viewer-setup').classList.toggle('hidden', !e.python_ready || e.viewer_ready);
-  return allOk && (!android || e.adb);
+  return allOk && (!adbMode() || e.adb);
 }
 function setupLog(line) {
   const el = $('setup-log');
@@ -298,6 +310,19 @@ $('btn-adb').onclick = async () => {
   refreshDevice();
 };
 listen('android-setup', (e) => { if (e.payload?.text) $('adb-status').textContent = e.payload.text; });
+$('btn-apple').onclick = () => invoke('get_apple_driver').catch((err) => toast(String(err), 'bad'));
+let appleTimer = 0;
+addEventListener('focus', () => { clearTimeout(appleTimer); appleTimer = setTimeout(() => state.env && !state.env.apple_driver && checkEnv(), 500); });
+$('btn-amode').onclick = () => setAndroidMode(adbMode() ? 'mtp' : 'adb');
+async function setAndroidMode(mode) {
+  if (busy()) return;
+  S.androidMode = mode; save(); syncSettings();
+  await invoke('set_source', { kind: S.source, mode }).catch(() => {});
+  state.device = null; state.compareKey = '';
+  log(mode === 'adb' ? 'Android: using USB debugging' : 'Android: using File transfer');
+  await checkEnv();
+  refreshDevice();
+}
 $('btn-rules').onclick = async () => {
   $('btn-rules').disabled = true;
   try { toast(await invoke('install_android_rules'), 'ok', 6000); } catch (err) { msgBox(String(err)); }
@@ -314,10 +339,11 @@ function renderSwitch() {
   $('c-phone-l').textContent = S.source === 'android' ? 'on phone' : 'on iPhone';
   $('safe-txt').textContent = `Only reads from your ${PH()}. Never deletes anything.`;
   $('btn-trust').textContent = S.source === 'android' ? 'I tapped Allow' : 'Trust';
+  if (!state.device) $('phone-title').textContent = `Looking for ${PH()}…`;
 }
 async function setSource(kind) {
   if (busy() || kind === S.source) return;
-  try { await invoke('set_source', { kind }); } catch (err) { toast(String(err), 'bad'); return; }
+  try { await invoke('set_source', { kind, mode: S.androidMode }); } catch (err) { toast(String(err), 'bad'); return; }
   S.source = kind; save();
   state.device = null; state.compare = null; state.compareKey = ''; state.lastDone = null; state.media = null;
   state.dest = localStorage.getItem(destKey()) || '';
@@ -344,6 +370,11 @@ function showDevice(d) {
   let title, detail = '', trust = false, kind = '';
   if (!d) {
     title = `Could not check the ${PH()}`; kind = 'bad';
+  } else if (d.problem === 'no_lib') {
+    title = 'One part is missing'; detail = 'Press “Download app libraries” at the top'; kind = 'warn';
+  } else if (android && !adbMode() && d.problem === 'locked') {
+    title = d.name || PH(); kind = 'warn';
+    detail = 'Unlock the phone. If it asks “Allow access to phone data?”, tap Allow';
   } else if (d.problem === 'no_adb') {
     title = 'Android tools needed'; detail = 'Press “Download Android tools” below'; kind = 'warn';
   } else if (d.problem === 'usbmuxd') {
@@ -351,12 +382,14 @@ function showDevice(d) {
     detail = state.env?.os === 'windows' ? 'Install “Apple Devices” from the Microsoft Store' : 'Unplug and plug in the iPhone again';
   } else if (!d.connected) {
     title = `Plug in your ${PH()}`;
-    detail = android ? 'Turn on USB debugging (steps below), then plug it in' : 'Use a cable, then unlock it';
+    detail = !android ? 'Use a cable, then unlock it'
+      : adbMode() ? 'Turn on USB debugging (steps below), then plug it in'
+      : 'Unlock it, then choose “File transfer” on the phone (steps below)';
   } else if (!d.paired) {
     title = d.name || d.model || PH(); kind = 'warn';
     if (android) {
       detail = d.problem === 'no_permissions' ? 'Install the Android USB rules below' : 'Unlock the phone and tap Allow';
-      trust = d.problem === 'unauthorized';
+      trust = adbMode() && d.problem === 'unauthorized';
     } else {
       detail = d.problem === 'locked' ? 'Unlock it, then press Trust' : 'Press Trust, then tap Trust on the iPhone';
       trust = true;
@@ -702,7 +735,7 @@ function updateUi() {
     if (!anyType) setStatus('Nothing to copy: turn on Photos or Videos in Settings.', 'bad');
     else if (state.device?.problem === 'no_adb') setStatus('Download the Android tools (left) to start.', 'warn');
     else if (!state.device || !state.device.connected) setStatus(`Plug in your ${PH()} to start.`);
-    else if (!phoneOk()) setStatus(S.source === 'android' ? 'Unlock the phone and tap Allow on it.' : 'Press Trust, then tap Trust on your iPhone.', 'warn');
+    else if (!phoneOk()) setStatus(S.source === 'android' ? (adbMode() ? 'Unlock the phone and tap Allow on it.' : 'Unlock the phone and choose File transfer.') : 'Press Trust, then tap Trust on your iPhone.', 'warn');
     else if (!state.dest) setStatus('Choose where to save.');
     else if (ro) setStatus('This drive is read-only. Pick another place.', 'bad');
     else if (c && c.all_good) setStatus(`Your ${PH()} is fully backed up.`, 'ok');
@@ -761,7 +794,7 @@ function showProgress(p) {
   $('st-speed').textContent = p.speed ? (p.speed / 1e6).toFixed(1) + ' MB/s' : '–';
   $('st-eta').textContent = dur(p.eta);
   $('st-current').textContent = p.current ? 'Copying ' + p.current : '';
-  document.title = `${pct.toFixed(0)}% · iPhone Photo Backup`;
+  document.title = `${pct.toFixed(0)}% · Android & iPhone Backup`;
 }
 
 let hadError = false;
@@ -831,7 +864,7 @@ listen('copy-event', (e) => {
 
 listen('copy-exit', (e) => {
   state.copying = false;
-  document.title = 'iPhone Photo Backup';
+  document.title = 'Android & iPhone Backup';
   $('st-current').textContent = '';
   const { code, stderr } = e.payload;
   if (![0, 2, 4].includes(code) && !hadError && !(state.lastDone && state.lastDone.event)) {
@@ -989,6 +1022,7 @@ function askThumbs() {
     // without the viewer libraries: show the photos the window can open by itself
     for (const it of list) {
       if (it.kind === 'photo' && WEB_IMG.test(it.name)) { lib.thumbs.set(it.path, fileSrc(it.path)); paintTile(lib.tiles.get(it.path), it.path); }
+      else if (it.kind === 'video') videoThumb(it);
       else lib.tiles.get(it.path)?.classList.add('noimg');
     }
   }
@@ -996,12 +1030,47 @@ function askThumbs() {
 listen('thumb-event', (e) => {
   const m = e.payload;
   if (m.px > 1000) { lbPreview(m); return; }
-  if (!m.thumb) { lib.tiles.get(m.path)?.classList.add('noimg'); return; }
+  if (!m.thumb) {
+    const it = lib.view.find((x) => x.path === m.path);
+    if (it && it.kind === 'video') videoThumb(it); else lib.tiles.get(m.path)?.classList.add('noimg');
+    return;
+  }
   lib.thumbs.set(m.path, fileSrc(m.thumb));
   lib.meta.set(m.path, m);
   paintTile(lib.tiles.get(m.path), m.path);
   if (lib.lb >= 0) lbStrip();
 });
+// A frame from the video, taken by the window itself (no extra library needed).
+const vq = []; let vBusy = false;
+function videoThumb(it) { if (!vq.includes(it)) vq.push(it); if (!vBusy) nextVideoThumb(); }
+function nextVideoThumb() {
+  const it = vq.shift();
+  if (!it) { vBusy = false; return; }
+  vBusy = true;
+  const v = document.createElement('video');
+  v.muted = true; v.preload = 'metadata'; v.crossOrigin = 'anonymous';
+  let done = false;
+  const finish = (url) => {
+    if (done) return; done = true;
+    if (url) { lib.thumbs.set(it.path, url); lib.meta.set(it.path, { duration: v.duration || 0, w: v.videoWidth, h: v.videoHeight }); paintTile(lib.tiles.get(it.path), it.path); }
+    else lib.tiles.get(it.path)?.classList.add('noimg');
+    v.removeAttribute('src'); v.load();
+    setTimeout(nextVideoThumb, 30);
+  };
+  v.onloadedmetadata = () => { v.currentTime = Math.min(1, (v.duration || 0) / 3); };
+  v.onseeked = () => {
+    try {
+      const k = Math.min(1, 360 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      finish(c.toDataURL('image/jpeg', 0.8));
+    } catch { finish(null); }
+  };
+  v.onerror = () => finish(null);
+  setTimeout(() => finish(null), 8000);
+  v.src = fileSrc(it.path);
+}
 function paintTile(el, path) {
   if (!el || el.querySelector('img')) return;
   const img = new Image();
@@ -1282,6 +1351,7 @@ $$('[data-set]').forEach((el) => (el.onchange = () => {
     toast('Note: files already saved in the old folder style will be copied again in the new style.', '', 6000);
   }
   if (['layout', 'edited'].includes(k)) { state.compareKey = ''; maybeCompare(); }
+  if (k === 'androidMode') setAndroidMode(S.androidMode);
 }));
 $$('[data-type]').forEach((el) => (el.onchange = () => { S.types[el.dataset.type] = el.checked; save(); syncSettings(); state.compareKey = ''; maybeCompare(); }));
 $('swatches').innerHTML = Object.entries(ACCENTS).map(([k, c]) => `<button data-v="${k}" style="background:linear-gradient(135deg,${c[0]},${c[1]})" title="${k}" aria-label="${k}"></button>`).join('');
@@ -1315,7 +1385,7 @@ $('btn-set-reset').onclick = async () => {
 // ================================================================ start
 (async () => {
   if (!S.reportDir) { S.reportDir = await invoke('default_report_dir'); save(); }
-  await invoke('set_source', { kind: S.source }).catch(() => {});
+  await invoke('set_source', { kind: S.source, mode: S.androidMode }).catch(() => {});
   renderSwitch();
   syncSettings();
   renderHistory();

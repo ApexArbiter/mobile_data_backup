@@ -1,11 +1,12 @@
-# Photo Backup (iPhone & Android)
+# Android & iPhone Backup
 
 A desktop app for **Windows and Linux** that copies every photo and video from an **iPhone or
 Android phone** to a USB drive or this computer, straight over the cable. It only **reads** from
 the phone and never deletes anything.
 
 **Download:** open **Releases** on the right side of this GitHub page and pick the newest version.
-Take `PhotoBackup-Setup-…-windows-x64.exe` on Windows, or `PhotoBackup-Setup-…-linux-x64` on Linux.
+Take `Android-iPhone-Backup-Setup-…-windows-x64.exe` on Windows, or `Android-iPhone-Backup-Setup-…-linux-x64` on Linux.
+Everything it needs is inside: no Python or libraries to install.
 
 ## Features
 - **iPhone and Android.** One switch at the top. Each phone kind keeps its own backup folder.
@@ -25,20 +26,19 @@ Take `PhotoBackup-Setup-…-windows-x64.exe` on Windows, or `PhotoBackup-Setup-�
 
 ## How it works
 The window (HTML/JS in `ui/`) talks to Rust (`src-tauri/src/lib.rs`). Rust runs the engine
-`src-tauri/engine/iphone_engine.py` in a private Python environment
-(`~/.local/share/iphone-copy-tool` on Linux, `%LOCALAPPDATA%\iphone-copy-tool` on Windows),
-which the app makes itself on first start.
-- **iPhone:** pymobiledevice3 (Apple's AFC service, the same one the Photos import uses).
-- **Android:** `adb` from Google's platform-tools (downloaded by the app into its own folder).
-  Reads `DCIM`, `Pictures` and `Movies`.
-- **Viewer:** Pillow, pillow-heif and PyAV make thumbnails into the app's cache folder.
+`src-tauri/engine/iphone_engine.py` with a **Python packed inside the app** (`src-tauri/python/`,
+made by `scripts/bundle_python.py` from python-build-standalone, with all libraries already installed).
+- **iPhone:** pymobiledevice3 (Apple's AFC service, the same one the Photos import uses). The phone only asks "Trust this computer?".
+- **Android (normal):** File transfer (MTP), no developer options. Linux reads the phone through the desktop's
+  phone support (gvfs); Windows reads it through "This PC", like File Explorer. Reads `DCIM`, `Pictures` and `Movies`.
+- **Android (advanced, optional):** USB debugging with Google's `adb`, downloaded by the app when chosen.
+- **Viewer:** Pillow and pillow-heif make photo thumbnails into the app's cache folder; the window makes video thumbnails.
 
 ## Needs
-- **Linux:** `usbmuxd`, `python3`, `python3-venv`, `udisks2` (the installer adds them).
-  Android also needs the USB rules `android-sdk-platform-tools-common` (the app offers to install them).
-- **Windows:** Python 3 from python.org (tick "Add python.exe to PATH"). iPhone: **Apple Devices**
-  from the Microsoft Store (or iTunes). Android: some phones need the maker's USB driver.
-- **Android phone:** Developer options → USB debugging on, then tap *Allow* on the phone.
+- **Linux:** `usbmuxd`, `udisks2`, `gvfs-backends`, `gvfs-fuse` (the installer adds them; most desktops have them already).
+- **Windows, iPhone only:** Apple's free **Apple Devices** app (Microsoft Store), which has the iPhone USB driver.
+  Apple doesn't allow it to be bundled; the app shows a button that opens it.
+- **Android phone:** set the USB connection to **File transfer** and unlock the phone.
 
 ## Versions and releases
 - The version is set in one go with `scripts/set-version.sh X.Y.Z`.
@@ -54,6 +54,7 @@ which the app makes itself on first start.
 ## Build on your own computer
 Linux (Pop!_OS / Ubuntu):
 ```bash
+python3 scripts/bundle_python.py   # packs Python and the libraries into src-tauri/python
 sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
 cargo install tauri-cli --version "^2"
 cd src-tauri && cargo tauri build

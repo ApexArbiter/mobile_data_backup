@@ -58,6 +58,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pack Python and all libraries into the app
+        run: python scripts/bundle_python.py
+
       - name: Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
@@ -84,20 +90,20 @@ jobs:
           mkdir dist
           b=src-tauri/target/release/bundle
           if [ "${{ matrix.name }}" = linux ]; then
-            cp setup/src-tauri/target/release/iphone-photo-backup-setup "dist/PhotoBackup-Setup-$v-linux-x64"
-            chmod +x "dist/PhotoBackup-Setup-$v-linux-x64"
-            cp $b/deb/*.deb "dist/PhotoBackup-$v-linux-amd64.deb"
-            cp $b/appimage/*.AppImage "dist/PhotoBackup-$v-linux-x64.AppImage"
+            cp setup/src-tauri/target/release/iphone-photo-backup-setup "dist/Android-iPhone-Backup-Setup-$v-linux-x64"
+            chmod +x "dist/Android-iPhone-Backup-Setup-$v-linux-x64"
+            cp $b/deb/*.deb "dist/Android-iPhone-Backup-$v-linux-amd64.deb"
+            cp $b/appimage/*.AppImage "dist/Android-iPhone-Backup-$v-linux-x64.AppImage"
           else
-            cp setup/src-tauri/target/release/iphone-photo-backup-setup.exe "dist/PhotoBackup-Setup-$v-windows-x64.exe"
-            cp $b/nsis/*-setup.exe "dist/PhotoBackup-$v-windows-x64-basic-installer.exe"
-            cp $b/msi/*.msi "dist/PhotoBackup-$v-windows-x64.msi"
+            cp setup/src-tauri/target/release/iphone-photo-backup-setup.exe "dist/Android-iPhone-Backup-Setup-$v-windows-x64.exe"
+            cp $b/nsis/*-setup.exe "dist/Android-iPhone-Backup-$v-windows-x64-basic-installer.exe"
+            cp $b/msi/*.msi "dist/Android-iPhone-Backup-$v-windows-x64.msi"
           fi
           ls -l dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: photobackup-${{ steps.v.outputs.version }}-${{ matrix.name }}
+          name: android-iphone-backup-${{ steps.v.outputs.version }}-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
 
@@ -127,8 +133,8 @@ jobs:
             echo
             echo "| Computer | Easiest (recommended) | Other choices |"
             echo "|---|---|---|"
-            echo "| Windows 10/11 | \`PhotoBackup-Setup-$v-windows-x64.exe\` | \`.msi\`, basic installer \`.exe\` |"
-            echo "| Linux (Ubuntu, Pop!_OS, Mint, Debian) | \`PhotoBackup-Setup-$v-linux-x64\` (make it executable, then open it) | \`.deb\`, \`.AppImage\` |"
+            echo "| Windows 10/11 | \`Android-iPhone-Backup-Setup-$v-windows-x64.exe\` | \`.msi\`, basic installer \`.exe\` |"
+            echo "| Linux (Ubuntu, Pop!_OS, Mint, Debian) | \`Android-iPhone-Backup-Setup-$v-linux-x64\` (make it executable, then open it) | \`.deb\`, \`.AppImage\` |"
             echo
             echo "**SHA-256 checksums** are in \`SHA256SUMS.txt\`."
           } >> notes.md
@@ -136,7 +142,7 @@ jobs:
           cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          name: Photo Backup ${{ github.ref_name }}
+          name: Android & iPhone Backup ${{ github.ref_name }}
           body_path: notes.md
           files: dist/*
           fail_on_unmatched_files: true

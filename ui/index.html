@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>iPhone Photo Backup</title>
+  <title>Android &amp; iPhone Backup</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,7 +36,7 @@
 </svg>
 
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><b>Photo Backup</b></div>
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><b>Android &amp; iPhone Backup</b></div>
   <nav class="tabs" role="tablist">
     <button class="tab on" data-page="backup" role="tab">Backup</button>
     <button class="tab" data-page="library" role="tab">Library</button>
@@ -61,6 +61,7 @@
       <div class="notice-actions">
         <button id="btn-install" class="btn primary hidden">Install iPhone driver</button>
         <button id="btn-engine" class="btn primary hidden">Download iPhone library</button>
+        <button id="btn-apple" class="btn primary hidden">Get Apple Devices (free)</button>
       </div>
       <pre id="setup-log" class="log hidden"></pre>
     </div>
@@ -86,21 +87,33 @@
 
         <div class="card android-help hidden" id="android-help" style="--i:1">
           <div class="card-h"><span class="eyebrow">Connect your Android phone</span></div>
-          <div id="android-tools" class="a-tools hidden">
-            <p class="small">The app needs Google’s Android tools (about 7 MB) to talk to the phone. Once only.</p>
-            <div class="row"><button class="btn primary sm" id="btn-adb">Download Android tools</button><span class="muted tiny" id="adb-status"></span></div>
+          <div id="a-mtp">
+            <ol class="a-steps">
+              <li>Plug the phone in with a cable and <b>unlock it</b>.</li>
+              <li>On the phone, swipe down from the top and tap the <b>USB</b> notification
+                (“Charging this device via USB”).</li>
+              <li>Choose <b>File transfer</b> (some phones call it “Transfer files” or “MTP”).</li>
+              <li>If the phone asks “Allow access to phone data?”, tap <b>Allow</b>.</li>
+            </ol>
+            <p class="muted tiny">No settings to change and no developer options: this is the same way you copy files in File Explorer.</p>
           </div>
-          <div id="android-rules" class="a-tools hidden">
-            <p class="small">Linux needs the Android USB rules so the app may use the phone. A password window will open.</p>
-            <button class="btn primary sm" id="btn-rules">Install Android USB rules</button>
+          <div id="a-adb" class="hidden">
+            <div id="android-tools" class="a-tools hidden">
+              <p class="small">USB debugging needs Google’s Android tools (about 7 MB). Once only.</p>
+              <div class="row"><button class="btn primary sm" id="btn-adb">Download Android tools</button><span class="muted tiny" id="adb-status"></span></div>
+            </div>
+            <div id="android-rules" class="a-tools hidden">
+              <p class="small">Linux needs the Android USB rules so the app may use the phone. A password window will open.</p>
+              <button class="btn primary sm" id="btn-rules">Install Android USB rules</button>
+            </div>
+            <ol class="a-steps">
+              <li><b>Turn on Developer options:</b> Settings → About phone → tap <b>Build number</b> 7 times.</li>
+              <li><b>Turn on USB debugging:</b> Settings → System → Developer options → <b>USB debugging</b>.</li>
+              <li>Plug the phone in with a cable and unlock it.</li>
+              <li>Tap <b>Allow</b> when the phone asks “Allow USB debugging?”.</li>
+            </ol>
           </div>
-          <ol class="a-steps">
-            <li><b>Turn on Developer options:</b> Settings → About phone → tap <b>Build number</b> 7 times.</li>
-            <li><b>Turn on USB debugging:</b> Settings → System → Developer options → <b>USB debugging</b>.</li>
-            <li>Plug the phone in with a cable and unlock it.</li>
-            <li>Tap <b>Allow</b> when the phone asks “Allow USB debugging?”. Tick “Always allow” to skip this next time.</li>
-          </ol>
-          <p class="muted tiny">Samsung, Xiaomi and others: the menu names can be a little different. On Windows, some phones also need the maker’s USB driver.</p>
+          <button class="link sm" id="btn-amode"></button>
         </div>
 
         <div class="card" id="card-dest" style="--i:1">
@@ -191,7 +204,7 @@
 
     <div id="lib-photos">
       <div class="notice hidden" id="viewer-setup">
-        <div><b>Turn on the photo viewer</b><p class="muted small">Shows thumbnails of iPhone (HEIC) photos and videos. Downloads about 40 MB, once.</p></div>
+        <div><b>Turn on the photo viewer</b><p class="muted small">Shows thumbnails of iPhone (HEIC) photos. Downloads about 30 MB, once.</p></div>
         <div class="notice-actions"><button class="btn primary" id="btn-viewer">Turn on</button></div>
       </div>
       <div class="lib-bar">
@@ -292,6 +305,8 @@
         <label class="set"><span><b>Ask before removing drive</b></span><span class="toggle"><input type="checkbox" data-set="confirmEject"><i></i></span></label>
         <label class="set"><span><b>Save a report with each check</b></span><span class="toggle"><input type="checkbox" data-set="saveReport"><i></i></span></label>
         <div class="set"><span><b>Report folder</b><small id="set-report-dir" class="ellipsis"></small></span><button class="btn sm" id="btn-set-report-dir">Change…</button></div>
+        <div class="set"><span><b>Android connection</b><small>File transfer works on every phone. USB debugging is for experts.</small></span>
+          <select data-set="androidMode"><option value="mtp">File transfer (normal)</option><option value="adb">USB debugging (advanced)</option></select></div>
         <div class="set"><span><b>Files at once</b><small>2 is best for most phones</small></span>
           <select data-set="workers"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
         <div class="set"><span><b>Files in a test</b></span><input type="number" min="1" max="500" data-set="testSize" class="w-sm"></div>
@@ -315,7 +330,7 @@
       <details><summary>Windows can’t find the iPhone</summary><p>Install <b>Apple Devices</b> from the Microsoft Store.</p></details>
       <details><summary>Before deleting from the iPhone</summary><p>Make a second copy somewhere else first. If iCloud Photos is on, turn it off first, or deleting on the phone also deletes from iCloud.</p></details>
     </div>
-    <p class="muted small center">iPhone &amp; Android Photo Backup 1.4.1 · Not made by Apple or Google.</p>
+    <p class="muted small center">Android &amp; iPhone Backup 1.5.0 · Not made by Apple or Google.</p>
   </div>
 </aside>
 
