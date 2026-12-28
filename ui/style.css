@@ -225,14 +225,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   animation: rise .5s var(--ease) both; animation-delay: .07s; min-height: min(620px, calc(100vh - 120px)); justify-content: center;
 }
 .ring { position: relative; width: clamp(170px, 26vh, 240px); aspect-ratio: 1; transition: transform .4s var(--ease); }
-.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-width: 12; }
 .ring-bg { stroke: var(--surface-2); }
 .ring-fg { stroke: url(#g); stroke-linecap: round; stroke-dasharray: 552.9; stroke-dashoffset: 552.9; transition: stroke-dashoffset .8s var(--ease), opacity .3s; }
 .ring-txt { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .ring-txt b { font-size: clamp(2.2em, 5vh, 3em); font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .ring-txt span { color: var(--muted); font-size: .88em; }
-.ring-check { display: none; width: 72px; height: 72px; color: var(--good); stroke-width: 2.6; stroke-dasharray: 30; stroke-dashoffset: 30; }
+.ring-check { display: none; width: 72px; height: 72px; margin: 0 auto; color: var(--good); stroke-width: 2.6; stroke-dasharray: 30; stroke-dashoffset: 30; }
 .hero.done .ring-fg { stroke: var(--good); }
 .hero.done .ring-check { display: block; animation: draw .6s .2s var(--ease) forwards; }
 .hero.done #ring-pct { display: none; }
