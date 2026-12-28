@@ -3,6 +3,12 @@
 Every version of Photo Backup. The newest is at the top.
 Version numbers follow MAJOR.MINOR.PATCH: a bigger MINOR adds features, a bigger PATCH only fixes things.
 
+## [1.4.1] - 2026-12-28
+
+### Fixed
+- Windows installers now build (the Windows icon was missing from the app settings).
+- First release with both Windows and Linux installers.
+
 ## [1.4.0] - 2026-12-28
 
 ### Added
