@@ -659,6 +659,7 @@ async function runVerify(withReport = true) {
 $('btn-verify').onclick = () => runVerify(true);
 listen('verify-event', (e) => {
   const m = e.payload;
+  if (m.event === 'log' && m.text) log(m.text);
   if (m.event === 'scan') $('c-status').textContent = m.stage === 'checking'
     ? `Comparing… ${n(m.files)} of ${n(m.folders)}` : `Reading the list on the ${PH()}… ${n(m.files)} files`;
 });
@@ -817,6 +818,7 @@ listen('copy-event', (e) => {
       break;
     }
     case 'progress': showProgress(m); break;
+    case 'log': if (m.text) log(m.text); break;
     case 'file_failed': {
       const li = document.createElement('li');
       li.textContent = `Could not read ${m.file.split('/').pop()} (${m.reason}). It will be tried again next time.`;
@@ -1272,6 +1274,7 @@ $('btn-scan').onclick = async () => {
 };
 listen('media-event', (e) => {
   const m = e.payload;
+  if (m.event === 'log' && m.text) log(m.text);
   if (m.event === 'scan') $('media-status').textContent = `Reading the list of files on the ${PH()}… ${n(m.files)} files`;
 });
 $$('#media-metric button').forEach((b) => (b.onclick = () => {

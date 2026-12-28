@@ -473,40 +473,88 @@ class WindowsMtp:
     def find(self):
         return self._call(self._find)
 
+    @staticmethod
+    def _prop(it, name):
+        try:
+            v = it.ExtendedProperty(name)
+            return v if v not in (None, '') else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _ts(v):
+        """A Windows date as seconds since 1970, or None when the phone gave no real date
+        (phones often give 1899-12-30, which also crashes datetime.timestamp() on Windows)."""
+        if v is None:
+            return None
+        try:
+            if isinstance(v, (int, float)):  # an OLE date: days since 1899-12-30
+                if v < 29221:  # before 1980
+                    return None
+                return (v - 25569) * 86400.0
+            if hasattr(v, 'year'):
+                if v.year < 1980 or v.year > datetime.now().year + 1:
+                    return None
+                return v.timestamp()  # safe: the date is after 1980
+        except Exception:
+            return None
+        return None
+
     def _scan(self):
-        out = []
+        out, bad = [], []
 
         def walk(folder, path):
             for it in folder.Items():
-                name = str(it.Name)
-                if name.startswith('.'):
-                    continue
-                if it.IsFolder:
-                    walk(it.GetFolder, path + '/' + name)
-                    continue
-                key = path + '/' + name
-                # Windows may hide the extension in Name: take it from the real file name
-                real = str(it.ExtendedProperty('System.FileName') or name)
-                key = path + '/' + real
-                size = int(it.Size or 0)
-                md = it.ModifyDate
-                ts = md.timestamp() if hasattr(md, 'timestamp') else time.time()
-                self.items[key] = it
-                out.append((key, size, ts))
-                if len(out) % 500 == 0:
-                    emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+                try:
+                    name = str(it.Name)
+                    if name.startswith('.'):
+                        continue
+                    if it.IsFolder:
+                        walk(it.GetFolder, path + '/' + name)
+                        continue
+                    # Windows may hide the extension in Name: take the real file name
+                    real = str(self._prop(it, 'System.FileName') or name)
+                    if '.' not in real:
+                        ext = self._prop(it, 'System.FileExtension')
+                        if ext:
+                            real += ext if str(ext).startswith('.') else '.' + str(ext)
+                    size = 0
+                    try:
+                        size = int(it.Size or 0)
+                    except Exception:
+                        pass
+                    if not size:
+                        size = int(self._prop(it, 'System.Size') or 0)
+                    ts = None
+                    try:
+                        ts = self._ts(it.ModifyDate)
+                    except Exception:
+                        pass
+                    for key in ('System.DateModified', 'System.DateCreated', 'System.Photo.DateTaken'):
+                        if ts is None:
+                            ts = self._ts(self._prop(it, key))
+                    key = path + '/' + real
+                    self.items[key] = it
+                    out.append((key, size, ts))
+                    if len(out) % 500 == 0:
+                        emit('scan', stage='originals', folder=0, folders=1, files=len(out))
+                except Exception as e:  # one odd file must not stop the whole list
+                    bad.append(f'{path}: {type(e).__name__}: {e}')
 
         for st in self.stores:
             for top in st.GetFolder.Items():
                 if top.IsFolder and str(top.Name).lower() in MEDIA_TOP:
                     walk(top.GetFolder, str(st.Name) + '/' + str(top.Name))
+        if bad:
+            emit('log', text=f'{len(bad)} items on the phone could not be read: ' + ' | '.join(bad[:5]))
         return out
 
     def scan(self):
         try:
             return self._call(self._scan)
         except Exception as e:
-            raise PhoneLost(f'Could not read the phone ({type(e).__name__}). Unlock it and check the cable.')
+            emit('log', text=f'Phone read error: {type(e).__name__}: {e}')
+            raise PhoneLost(f'Could not read the phone ({type(e).__name__}: {str(e)[:120]}). Unlock it and check the cable.')
 
     def _copy(self, key, tmpdir):
         it = self.items[key]
@@ -575,12 +623,20 @@ class MtpSource:
         emit('scan', stage='originals', folder=0, folders=1, files=0)
         raw = await asyncio.to_thread(self.be.scan)
         files = []
+        undated = 0
         for path, size, mtime in raw:
             folder, name = path.replace('\\', '/').rsplit('/', 1)
-            mod = datetime.fromtimestamp(mtime)
-            born = date_from_name(name) or mod
+            from_name = date_from_name(name)
+            if mtime is None:  # the phone gave no date: use the one in the name, or a fixed one
+                undated += 0 if from_name else 1
+                mod = from_name or datetime(2000, 1, 1)
+            else:
+                mod = datetime.fromtimestamp(mtime)
+            born = from_name or mod
             files.append((path, folder.rsplit('/', 1)[-1], name, size, born, mod, False))
         files.sort()
+        if undated:
+            emit('log', text=f'{undated} files had no date on the phone; they go in the 2000 folder.')
         emit('scanned', files=len(files), originals=len(files), edited=0, bytes=sum(f[3] for f in files), folders=1)
         return files
 
