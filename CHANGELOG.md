@@ -3,6 +3,12 @@
 Every version of Photo Backup. The newest is at the top.
 Version numbers follow MAJOR.MINOR.PATCH: a bigger MINOR adds features, a bigger PATCH only fixes things.
 
+## [1.5.1] - 2026-12-28
+
+### Fixed
+- Windows, Android: the backup stopped with "Could not read the phone (OSError)" when the phone gave a file without a date. Such files now take their date from the file name, and one odd file can no longer stop the backup.
+- Error details from the phone are now shown in Activity, to make problems easier to find.
+
 ## [1.5.0] - 2026-12-28
 
 ### Changed
