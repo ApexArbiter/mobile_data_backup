@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iPhone Photo Backup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M7 12h.01M11 12h.01"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-eject" viewBox="0 0 24 24"><path d="M12 5l7 8H5z"/><path d="M5 18h14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-4.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.3M12 17h.01"/></symbol>
+  <symbol id="i-android" viewBox="0 0 24 24"><path d="M5 16V11a7 7 0 0 1 14 0v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 5.5L6.5 3M16 5.5L17.5 3"/><circle cx="9.5" cy="10.5" r=".6" fill="currentColor"/><circle cx="14.5" cy="10.5" r=".6" fill="currentColor"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-slides" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5.5-5.5L6 20"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><b>Photo Backup</b></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-page="backup" role="tab">Backup</button>
+    <button class="tab" data-page="library" role="tab">Library</button>
+    <button class="tab" data-page="history" role="tab">History</button>
+  </nav>
+  <div class="top-actions">
+    <button class="icon-btn" id="btn-tour" title="Take the tour"><svg><use href="#i-help"/></svg></button>
+    <button class="icon-btn" id="btn-theme" title="Theme"><svg><use href="#i-auto"/></svg></button>
+    <button class="icon-btn" id="btn-settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <!-- ============================================================ BACKUP -->
+  <section class="page" data-page="backup">
+    <div id="setup" class="notice hidden">
+      <div>
+        <b>One-time setup</b>
+        <ul id="setup-list" class="checks"></ul>
+        <p id="setup-note" class="muted small"></p>
+      </div>
+      <div class="notice-actions">
+        <button id="btn-install" class="btn primary hidden">Install iPhone driver</button>
+        <button id="btn-engine" class="btn primary hidden">Download iPhone library</button>
+      </div>
+      <pre id="setup-log" class="log hidden"></pre>
+    </div>
+
+    <div class="backup-grid">
+      <div class="col-left">
+        <div class="switch" id="src-switch" role="radiogroup" aria-label="Phone type">
+          <span class="sw-pill"></span>
+          <button data-v="iphone" role="radio"><svg><use href="#i-phone"/></svg>iPhone</button>
+          <button data-v="android" role="radio"><svg><use href="#i-android"/></svg>Android</button>
+        </div>
+        <div class="card dev-card" id="card-phone" style="--i:0">
+          <div class="dev-ic"><svg id="phone-ic"><use href="#i-phone"/></svg><span class="dot" id="phone-dot"></span></div>
+          <div class="dev-txt">
+            <span class="eyebrow">From</span>
+            <b id="phone-title">Looking for iPhone…</b>
+            <span id="phone-detail" class="muted"></span>
+            <div class="meter hidden" id="phone-storage"><i></i></div>
+            <span class="muted tiny hidden" id="phone-storage-txt"></span>
+          </div>
+          <button id="btn-trust" class="btn primary sm hidden">Trust</button>
+        </div>
+
+        <div class="card android-help hidden" id="android-help" style="--i:1">
+          <div class="card-h"><span class="eyebrow">Connect your Android phone</span></div>
+          <div id="android-tools" class="a-tools hidden">
+            <p class="small">The app needs Google’s Android tools (about 7 MB) to talk to the phone. Once only.</p>
+            <div class="row"><button class="btn primary sm" id="btn-adb">Download Android tools</button><span class="muted tiny" id="adb-status"></span></div>
+          </div>
+          <div id="android-rules" class="a-tools hidden">
+            <p class="small">Linux needs the Android USB rules so the app may use the phone. A password window will open.</p>
+            <button class="btn primary sm" id="btn-rules">Install Android USB rules</button>
+          </div>
+          <ol class="a-steps">
+            <li><b>Turn on Developer options:</b> Settings → About phone → tap <b>Build number</b> 7 times.</li>
+            <li><b>Turn on USB debugging:</b> Settings → System → Developer options → <b>USB debugging</b>.</li>
+            <li>Plug the phone in with a cable and unlock it.</li>
+            <li>Tap <b>Allow</b> when the phone asks “Allow USB debugging?”. Tick “Always allow” to skip this next time.</li>
+          </ol>
+          <p class="muted tiny">Samsung, Xiaomi and others: the menu names can be a little different. On Windows, some phones also need the maker’s USB driver.</p>
+        </div>
+
+        <div class="card" id="card-dest" style="--i:1">
+          <div class="card-h"><span class="eyebrow">Save to</span></div>
+          <p class="muted tiny step-hint">1. Pick a place &nbsp; 2. Choose the folder</p>
+          <div id="places" class="places"></div>
+          <div class="folder-box" id="folder-box">
+            <div class="fb-top">
+              <svg><use href="#i-folder"/></svg>
+              <div class="fb-txt"><span class="tiny muted">Folder</span><b id="dest-crumbs">No folder chosen</b></div>
+            </div>
+            <div class="row">
+              <button class="btn primary sm" id="btn-browse2"><svg><use href="#i-folder"/></svg>Choose folder…</button>
+              <button class="btn sm" id="btn-dest-open" disabled>Open</button>
+            </div>
+            <span id="dest-info" class="muted tiny"></span>
+          </div>
+          <div class="found">
+            <div class="found-h"><b>Backups found</b><span id="found-status" class="muted tiny"></span>
+              <button class="icon-btn sm" id="btn-find" title="Search again"><svg><use href="#i-refresh"/></svg></button></div>
+            <div id="found-list"></div>
+          </div>
+        </div>
+
+        <div class="card" id="card-compare" style="--i:2">
+          <div class="card-h"><span class="eyebrow" id="cmp-title">iPhone vs backup</span><button class="link sm" id="btn-verify" disabled>Compare</button></div>
+          <div class="cmp">
+            <div><b id="c-phone">–</b><span id="c-phone-l">on iPhone</span></div>
+            <div class="good"><b id="c-ok">–</b><span>already saved</span></div>
+            <div class="todo"><b id="c-todo">–</b><span>new to copy</span></div>
+          </div>
+          <div class="stack"><i id="c-bar-ok"></i><i id="c-bar-todo"></i></div>
+          <p id="c-status" class="muted tiny">Connect the iPhone and pick a folder to compare.</p>
+          <div id="c-more"></div>
+        </div>
+      </div>
+
+      <div class="col-right">
+        <div class="hero idle" id="hero" style="--i:1">
+          <div class="ring" id="ring">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+              <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs>
+              <circle class="ring-bg" cx="100" cy="100" r="88"/>
+              <circle class="ring-fg" id="ring-fg" cx="100" cy="100" r="88"/>
+            </svg>
+            <div class="ring-txt">
+              <svg class="ring-check"><use href="#i-check"/></svg>
+              <b id="ring-pct">0%</b>
+              <span id="ring-sub"></span>
+            </div>
+          </div>
+          <p id="status" class="status">Getting ready…</p>
+          <div class="bar" id="bar"><i id="bar-fill"></i></div>
+          <div class="stats" id="stats">
+            <div><b id="st-files">–</b><span>files</span></div>
+            <div><b id="st-size">–</b><span>copied</span></div>
+            <div><b id="st-speed">–</b><span>speed</span></div>
+            <div><b id="st-eta">–</b><span>time left</span></div>
+          </div>
+          <p id="st-current" class="muted tiny ellipsis"></p>
+          <div class="actions">
+            <button id="btn-start" class="btn primary xl" disabled>Back up now</button>
+            <button id="btn-stop" class="btn xl hidden">Stop</button>
+          </div>
+          <div class="sub-actions">
+            <button class="link" id="btn-test" disabled>Try <span id="test-n">10</span> files first</button>
+            <button class="btn sm" id="btn-open" disabled><svg><use href="#i-folder"/></svg>Open folder</button>
+            <button class="btn sm" id="btn-eject" disabled><svg><use href="#i-eject"/></svg>Safely remove</button>
+          </div>
+          <p class="safe-note"><svg><use href="#i-shield"/></svg><span id="safe-txt">Only reads from your iPhone. Never deletes anything.</span></p>
+        </div>
+        <ul id="failed" class="failed hidden"></ul>
+        <details class="activity">
+          <summary>Activity <span class="muted tiny" id="log-count"></span></summary>
+          <pre id="log" class="log"></pre>
+          <div class="row"><button class="btn sm" id="btn-log-export">Save log…</button></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ LIBRARY -->
+  <section class="page hidden" data-page="library">
+    <div class="page-head">
+      <div><h1>Library</h1><p class="muted" id="lib-sub">Your backed-up photos and videos.</p></div>
+      <div class="seg" id="lib-mode"><button data-v="photos" class="on"><svg><use href="#i-image"/></svg>Photos</button><button data-v="summary">Phone summary</button></div>
+    </div>
+
+    <div id="lib-photos">
+      <div class="notice hidden" id="viewer-setup">
+        <div><b>Turn on the photo viewer</b><p class="muted small">Shows thumbnails of iPhone (HEIC) photos and videos. Downloads about 40 MB, once.</p></div>
+        <div class="notice-actions"><button class="btn primary" id="btn-viewer">Turn on</button></div>
+      </div>
+      <div class="lib-bar">
+        <div class="lib-src"><span class="tiny muted">Showing</span>
+          <select id="lib-folder"></select>
+        </div>
+        <div class="seg" id="lib-filter">
+          <button data-v="all" class="on">All</button><button data-v="photo">Photos</button><button data-v="video">Videos</button><button data-v="edited">Edited</button>
+        </div>
+        <label class="search"><svg><use href="#i-search"/></svg><input id="lib-search" type="search" placeholder="Search names"></label>
+        <select id="lib-jump" title="Jump to"></select>
+        <label class="zoom" title="Tile size"><svg><use href="#i-image"/></svg><input type="range" id="lib-size" min="90" max="260" value="150"></label>
+        <span class="tiny muted" id="lib-count"></span>
+      </div>
+      <div id="lib-grid" class="lib-grid"></div>
+      <div id="lib-empty" class="empty hidden"></div>
+    </div>
+
+    <div id="lib-summary" class="hidden">
+      <div class="row between-row">
+        <p class="muted nomargin" id="media-status">What is on your phone now, by type, year and month.</p>
+        <button id="btn-scan" class="btn primary" disabled><svg><use href="#i-refresh"/></svg>Scan phone</button>
+      </div>
+      <div id="media-empty" class="empty">Press <b>Scan phone</b> to count your photos and videos.</div>
+      <div id="media-body" class="hidden">
+        <div class="tiles" id="media-tiles"></div>
+        <div class="panel">
+          <div class="panel-h"><h2>By month</h2>
+            <div class="seg sm" id="media-metric"><button data-v="files" class="on">Files</button><button data-v="bytes">Size</button></div>
+          </div>
+          <div class="chart" id="chart-months" role="img" aria-label="Files per month"></div>
+          <div class="chart-x" id="chart-x"></div>
+        </div>
+        <details class="panel more">
+          <summary>More details</summary>
+          <div class="grid3">
+            <div><h3>By year</h3><div id="tbl-years"></div></div>
+            <div><h3>File types</h3><div id="tbl-exts"></div></div>
+            <div><h3>Largest files</h3><div id="tbl-largest"></div></div>
+          </div>
+          <h3>Every month</h3><div id="tbl-months"></div>
+        </details>
+        <div class="row end">
+          <button class="btn" id="btn-media-csv">Export CSV…</button>
+          <button class="btn" id="btn-media-json">Export JSON…</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ HISTORY -->
+  <section class="page hidden" data-page="history">
+    <div class="page-head">
+      <div><h1>History</h1><p class="muted">Backups and checks on this computer.</p></div>
+      <div class="row"><button class="btn" id="btn-hist-export">Export CSV…</button><button class="btn ghost" id="btn-hist-clear">Clear</button></div>
+    </div>
+    <div id="hist-list"></div>
+  </section>
+</main>
+
+<!-- ============================================================ SETTINGS -->
+<div class="scrim hidden" id="scrim"></div>
+<aside class="sheet" id="sheet" aria-hidden="true">
+  <div class="sheet-h"><h2>Settings</h2><button class="icon-btn" id="btn-close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <h4>Look</h4>
+    <div class="group">
+      <div class="set"><b>Theme</b>
+        <div class="seg" id="theme-seg"><button data-v="system">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div>
+      <div class="set"><b>Colour</b><div class="swatches" id="swatches"></div></div>
+      <div class="set"><b>Text size</b>
+        <select data-set="textSize"><option value="14">Small</option><option value="15">Normal</option><option value="16.5">Large</option><option value="18">Extra large</option></select></div>
+    </div>
+
+    <h4>What to copy</h4>
+    <div class="group">
+      <label class="set"><span><b>Photos</b><small>HEIC, JPG, PNG, RAW</small></span><span class="toggle"><input type="checkbox" data-type="photo"><i></i></span></label>
+      <label class="set"><span><b>Videos</b><small>MOV, MP4</small></span><span class="toggle"><input type="checkbox" data-type="video"><i></i></span></label>
+      <label class="set"><span><b>Edited versions</b><small>Saved as “NAME (edited).jpg”</small></span><span class="toggle"><input type="checkbox" data-set="edited"><i></i></span></label>
+      <label class="set"><span><b>Edit files (.AAE)</b><small>Small files with edit settings</small></span><span class="toggle"><input type="checkbox" data-type="sidecar"><i></i></span></label>
+      <label class="set"><span><b>Other files</b></span><span class="toggle"><input type="checkbox" data-type="other"><i></i></span></label>
+    </div>
+
+    <h4>Folders</h4>
+    <div class="group">
+      <div class="set"><span><b>Sort into</b><small id="layout-example"></small></span>
+        <select data-set="layout"><option value="ym">Year / Month</option><option value="ymd">Year / Month / Day</option><option value="y">Year</option><option value="flat">One folder</option></select></div>
+      <div class="set"><span><b>Folder name</b></span><input type="text" data-set="folderName" class="w-md"></div>
+      <div class="set"><span><b>Save to</b><small id="dest-show" class="ellipsis"></small></span><button class="btn sm" id="btn-browse">Change…</button></div>
+    </div>
+
+    <details class="adv">
+      <summary>More options</summary>
+      <div class="group">
+        <label class="set"><span><b>Check after backup</b></span><span class="toggle"><input type="checkbox" data-set="autoVerify"><i></i></span></label>
+        <label class="set"><span><b>Keep computer awake</b></span><span class="toggle"><input type="checkbox" data-set="keepAwake"><i></i></span></label>
+        <label class="set"><span><b>Notify when finished</b></span><span class="toggle"><input type="checkbox" data-set="notify"><i></i></span></label>
+        <label class="set"><span><b>Ask before removing drive</b></span><span class="toggle"><input type="checkbox" data-set="confirmEject"><i></i></span></label>
+        <label class="set"><span><b>Save a report with each check</b></span><span class="toggle"><input type="checkbox" data-set="saveReport"><i></i></span></label>
+        <div class="set"><span><b>Report folder</b><small id="set-report-dir" class="ellipsis"></small></span><button class="btn sm" id="btn-set-report-dir">Change…</button></div>
+        <div class="set"><span><b>Files at once</b><small>2 is best for most phones</small></span>
+          <select data-set="workers"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
+        <div class="set"><span><b>Files in a test</b></span><input type="number" min="1" max="500" data-set="testSize" class="w-sm"></div>
+        <div class="set"><span><b>Animations</b></span><span class="toggle"><input type="checkbox" data-set="motion"><i></i></span></div>
+      </div>
+      <div class="row">
+        <button class="btn sm" id="btn-set-export">Export settings…</button>
+        <button class="btn sm" id="btn-set-import">Import…</button>
+        <button class="btn sm ghost" id="btn-set-reset">Reset</button>
+      </div>
+    </details>
+
+    <h4>Help</h4>
+    <button class="btn tour-again" id="btn-tour2"><svg><use href="#i-help"/></svg>Take the tour again</button>
+    <div class="group faq">
+      <details><summary>How do I back up?</summary><p>Plug in and unlock the iPhone, press <b>Trust</b> and tap Trust on the phone. Pick your drive, then press <b>Back up now</b>.</p></details>
+      <details><summary>Can I stop and continue later?</summary><p>Yes. Next time, files already copied are skipped.</p></details>
+      <details><summary>Will it delete anything?</summary><p>No. It only reads from the iPhone and never deletes from the phone or the drive.</p></details>
+      <details><summary>Some photos are missing</summary><p>If “Optimize iPhone Storage” is on, the full photos are in iCloud. On the iPhone choose Settings → Photos → <b>Download and Keep Originals</b>, wait, then back up again.</p></details>
+      <details><summary>The drive is read-only</summary><p>A Windows drive that was not removed safely. Plug it into Windows, use <b>Safely Remove</b>, then try again. Don’t force it.</p></details>
+      <details><summary>Windows can’t find the iPhone</summary><p>Install <b>Apple Devices</b> from the Microsoft Store.</p></details>
+      <details><summary>Before deleting from the iPhone</summary><p>Make a second copy somewhere else first. If iCloud Photos is on, turn it off first, or deleting on the phone also deletes from iCloud.</p></details>
+    </div>
+    <p class="muted small center">iPhone &amp; Android Photo Backup 1.4.0 · Not made by Apple or Google.</p>
+  </div>
+</aside>
+
+<div class="lightbox hidden" id="lb" role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="lb-top">
+    <div class="lb-title"><b id="lb-name"></b><span id="lb-sub"></span></div>
+    <div class="lb-actions">
+      <button class="lb-btn" id="lb-play" title="Slideshow (S)"><svg><use href="#i-slides"/></svg></button>
+      <button class="lb-btn" id="lb-info-btn" title="Details (I)"><svg><use href="#i-info"/></svg></button>
+      <button class="lb-btn" id="lb-folder" title="Show in folder"><svg><use href="#i-folder"/></svg></button>
+      <button class="lb-btn" id="lb-open" title="Open with another app"><svg><use href="#i-external"/></svg></button>
+      <button class="lb-btn" id="lb-close" title="Close (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+  <div class="lb-stage" id="lb-stage">
+    <button class="lb-nav prev" id="lb-prev" title="Previous (←)"><svg><use href="#i-left"/></svg></button>
+    <div class="lb-media" id="lb-media"></div>
+    <button class="lb-nav next" id="lb-next" title="Next (→)"><svg><use href="#i-right"/></svg></button>
+    <aside class="lb-info hidden" id="lb-info"></aside>
+  </div>
+  <div class="lb-strip" id="lb-strip"></div>
+</div>
+<div class="tour hidden" id="tour" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+  <div class="tour-hole" id="tour-hole"></div>
+  <div class="tour-card" id="tour-card">
+    <div class="tour-art" id="tour-art"></div>
+    <span class="tour-step" id="tour-step"></span>
+    <h3 id="tour-title"></h3>
+    <p id="tour-text"></p>
+    <div class="tour-foot">
+      <div class="tour-dots" id="tour-dots"></div>
+      <button class="btn ghost sm" id="tour-skip">Skip</button>
+      <button class="btn sm" id="tour-back">Back</button>
+      <button class="btn primary sm" id="tour-next">Next</button>
+    </div>
+  </div>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<div id="tip" class="tip hidden"></div>
+<script src="app.js"></script>
+<script src="tour.js"></script>
+</body>
+</html>

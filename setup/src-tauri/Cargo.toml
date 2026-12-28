@@ -1,0 +1,20 @@
+[package]
+name = "iphone-photo-backup-setup"
+version = "1.4.0"
+description = "Installer for iPhone Photo Backup"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "s"

@@ -1,0 +1,10 @@
+src-tauri/target/
+src-tauri/gen/
+setup/src-tauri/target/
+setup/src-tauri/gen/
+setup/src-tauri/payload/*
+!setup/src-tauri/payload/.gitkeep
+installers/
+node_modules/
+*.part
+__pycache__/

@@ -1,0 +1,142 @@
+# Builds the app for Linux and Windows on GitHub.
+#
+# - Every push to main (and every pull request): builds both, and keeps the
+#   installers as downloadable "artifacts" on the run's page (Actions tab).
+# - A version tag like v1.4.0 (made by scripts/release.sh): builds both, then
+#   publishes a GitHub Release with all installers and the notes for that
+#   version from CHANGELOG.md.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux
+            bundles: deb,appimage
+          - os: windows-latest
+            name: windows
+            bundles: nsis,msi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: v
+        shell: bash
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "$v" ]]; then
+            echo "::error::Tag ${GITHUB_REF#refs/tags/} does not match the app version $v. Use scripts/release.sh."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            setup/src-tauri
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build the app
+        working-directory: src-tauri
+        run: cargo tauri build --bundles ${{ matrix.bundles }}
+
+      # The dark, animated setup program, with the app installer inside it
+      - name: Put the app inside the setup (Linux)
+        if: runner.os == 'Linux'
+        run: cp src-tauri/target/release/bundle/deb/*.deb setup/src-tauri/payload/app.deb
+      - name: Put the app inside the setup (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cp src-tauri/target/release/bundle/nsis/*-setup.exe setup/src-tauri/payload/app-setup.exe
+      - name: Build the setup
+        working-directory: setup/src-tauri
+        run: cargo tauri build --no-bundle
+
+      - name: Collect files with clear names
+        shell: bash
+        run: |
+          v=${{ steps.v.outputs.version }}
+          mkdir dist
+          b=src-tauri/target/release/bundle
+          if [ "${{ matrix.name }}" = linux ]; then
+            cp setup/src-tauri/target/release/iphone-photo-backup-setup "dist/PhotoBackup-Setup-$v-linux-x64"
+            chmod +x "dist/PhotoBackup-Setup-$v-linux-x64"
+            cp $b/deb/*.deb "dist/PhotoBackup-$v-linux-amd64.deb"
+            cp $b/appimage/*.AppImage "dist/PhotoBackup-$v-linux-x64.AppImage"
+          else
+            cp setup/src-tauri/target/release/iphone-photo-backup-setup.exe "dist/PhotoBackup-Setup-$v-windows-x64.exe"
+            cp $b/nsis/*-setup.exe "dist/PhotoBackup-$v-windows-x64-basic-installer.exe"
+            cp $b/msi/*.msi "dist/PhotoBackup-$v-windows-x64.msi"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photobackup-${{ steps.v.outputs.version }}-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v=${GITHUB_REF#refs/tags/v}
+          awk -v v="$v" '
+            $0 ~ "^## \\[?" v "\\]?" {on=1; next}
+            on && /^## / {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "### Which file do I download?"
+            echo
+            echo "| Computer | Easiest (recommended) | Other choices |"
+            echo "|---|---|---|"
+            echo "| Windows 10/11 | \`PhotoBackup-Setup-$v-windows-x64.exe\` | \`.msi\`, basic installer \`.exe\` |"
+            echo "| Linux (Ubuntu, Pop!_OS, Mint, Debian) | \`PhotoBackup-Setup-$v-linux-x64\` (make it executable, then open it) | \`.deb\`, \`.AppImage\` |"
+            echo
+            echo "**SHA-256 checksums** are in \`SHA256SUMS.txt\`."
+          } >> notes.md
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cat notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Photo Backup ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/*
+          fail_on_unmatched_files: true
