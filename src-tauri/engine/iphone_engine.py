@@ -302,6 +302,22 @@ class AndroidSource:
             prog.inflight.discard(part)
 
 
+async def _adb_source_delete(self, p):
+    import shlex
+    q = shlex.quote(p)
+    code, out, err = await asyncio.to_thread(self.adb.run, 'shell', f'rm -f -- {q}; [ -e {q} ] && echo STILL', timeout=60)
+    if code != 0 and 'device' in (err or '').lower():
+        raise PhoneLost('The Android phone was disconnected. Plug it in again and unlock it.')
+    if 'STILL' in out:
+        raise ValueError('the phone kept the file')
+    # tell the phone's gallery the file is gone
+    where = "_data='" + p.replace("'", "''") + "'"
+    await asyncio.to_thread(self.adb.run, 'shell',
+                            'content delete --uri content://media/external/file --where ' + shlex.quote(where), timeout=30)
+
+AndroidSource.delete = _adb_source_delete
+
+
 # ---------------------------------------------------------------- Android, normal "File transfer" (MTP)
 # No developer options needed: the phone only has to be set to "File transfer" and unlocked.
 # Linux: the desktop (gvfs) shows the phone as a folder; we read it like a folder.
@@ -434,6 +450,22 @@ class LinuxMtp:
                     disk(fout.write, chunk)
 
 
+def _linux_mtp_delete(self, path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        if not any(Path(st).exists() for st in self.stores):
+            raise PhoneLost('The phone was disconnected. Plug it in again and unlock it.')
+        raise ValueError(e.strerror or str(e))
+    if os.path.exists(path):
+        raise ValueError('the phone kept the file')
+
+
+LinuxMtp.delete = _linux_mtp_delete
+
+
 class ScanTick:
     """Sends the 'files found so far' count a few times a second while the phone is listed."""
 
@@ -472,6 +504,22 @@ def win_com():
                                (['in'], c_void_p, 'pbc'), (['in'], POINTER(GUID), 'bhid'),
                                (['in'], POINTER(GUID), 'riid'), (['in'], POINTER(POINTER(IStream)), 'ppv'))]
 
+    def slot(name):  # a method we never call: only its place in the table matters
+        return COMMETHOD([], HRESULT, name)
+
+    class IFileOperation(IUnknown):
+        _iid_ = GUID('{947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8}')
+        _methods_ = [slot('Advise'), slot('Unadvise'),
+                     COMMETHOD([], HRESULT, 'SetOperationFlags', (['in'], c_ulong, 'flags')),
+                     slot('SetProgressMessage'), slot('SetProgressDialog'), slot('SetProperties'),
+                     slot('SetOwnerWindow'), slot('ApplyPropertiesToItem'), slot('ApplyPropertiesToItems'),
+                     slot('RenameItem'), slot('RenameItems'), slot('MoveItem'), slot('MoveItems'),
+                     slot('CopyItem'), slot('CopyItems'),
+                     COMMETHOD([], HRESULT, 'DeleteItem', (['in'], POINTER(IShellItem), 'item'), (['in'], c_void_p, 'sink')),
+                     slot('DeleteItems'), slot('NewItem'),
+                     COMMETHOD([], HRESULT, 'PerformOperations'),
+                     COMMETHOD([], HRESULT, 'GetAnyOperationsAborted', (['in'], POINTER(ctypes.c_int), 'aborted'))]
+
     create = ctypes.windll.shell32.SHCreateItemFromParsingName
     create.argtypes = [c_wchar_p, c_void_p, POINTER(GUID), POINTER(POINTER(IShellItem))]
     create.restype = HRESULT
@@ -480,6 +528,8 @@ def win_com():
         pass
     w = W()
     w.ctypes, w.IStream, w.IShellItem, w.create = ctypes, IStream, IShellItem, create
+    w.IFileOperation = IFileOperation
+    w.CLSID_FileOperation = GUID('{3AD05575-8857-4850-9277-11B85BDB8E09}')
     w.BHID_Stream = GUID('{1CEBB3AB-7C10-499A-A417-92CA16C4CB83}')
     _WINCOM = w
     return w
@@ -640,6 +690,26 @@ class WindowsMtp:
                     break
                 disk(fout.write, ct.string_at(buf, got.value))
 
+    def _delete(self, key):
+        import comtypes
+        w = win_com()
+        ct = w.ctypes
+        it = self.items[key]
+        item = ct.POINTER(w.IShellItem)()
+        w.create(str(it.Path), None, ct.byref(w.IShellItem._iid_), ct.byref(item))
+        op = comtypes.CoCreateInstance(w.CLSID_FileOperation, interface=w.IFileOperation)
+        op.SetOperationFlags(0x4 | 0x10 | 0x200 | 0x400)  # no window, no questions, no error window
+        op.DeleteItem(item, None)
+        op.PerformOperations()
+        aborted = ct.c_int(0)
+        op.GetAnyOperationsAborted(ct.byref(aborted))
+        if aborted.value:
+            raise ValueError('Windows stopped the delete')
+        self.items.pop(key, None)
+
+    def delete(self, key):
+        self._call(self._delete, key)
+
     def _copy(self, key, tmpdir):
         it = self.items[key]
         folder = self.shell.NameSpace(str(tmpdir))
@@ -764,6 +834,12 @@ class MtpSource:
             raise
         finally:
             prog.inflight.discard(part)
+
+
+async def _mtp_source_delete(self, p):
+    await asyncio.to_thread(self.be.delete, p)
+
+MtpSource.delete = _mtp_source_delete
 
 
 MTP_HELP = {
@@ -1274,6 +1350,106 @@ async def cmd_verify(a):
     return 0
 
 
+# ---------------------------------------------------------------- free up space on the phone
+# Deletes a phone file only when the backup has a complete copy of it: same name, same size
+# (more than 0 bytes), and the whole backup file can be read back right before the delete.
+
+def backup_index(root):
+    idx = {}
+    for dirpath, dirnames, names in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(('.', '$'))]
+        for n in names:
+            if n.endswith('.part') or n.startswith('.'):
+                continue
+            f = os.path.join(dirpath, n)
+            try:
+                idx.setdefault(n.lower(), []).append((f, os.path.getsize(f)))
+            except OSError:
+                pass
+    return idx
+
+
+def match_backup(idx, d, name, size):
+    if size <= 0:
+        return None
+    alt = f'{Path(name).stem}_{d}{Path(name).suffix}'.lower()
+    for f, s in idx.get(name.lower(), []) + idx.get(alt, []):
+        if s == size:
+            return f
+    return None
+
+
+def read_back(path, size):
+    """True when the whole backup file can be read and has the right size."""
+    try:
+        got = 0
+        with open(path, 'rb') as f:
+            while True:
+                b = f.read(CHUNK)
+                if not b:
+                    break
+                got += len(b)
+        return got == size
+    except OSError:
+        return False
+
+
+async def cmd_delete(a):
+    root = Path(a.backup).absolute()
+    if not root.is_dir():
+        emit('error', code='drive_missing', message=f'The backup folder is not there: {root}. Connect the drive first.')
+        return 3
+    only = None
+    if a.only:
+        with open(a.only, encoding='utf-8') as f:
+            only = set(json.load(f))
+    idx = await asyncio.to_thread(backup_index, root)
+    async with source(a) as src:
+        files = await src.scan(edited=False)
+        safe, nb, nb_bytes = [], 0, 0
+        for p, d, n, size, born, mod, _ in files:
+            b = match_backup(idx, d, n, size)
+            if b:
+                safe.append((p, b, size, born))
+            else:
+                nb += 1
+                nb_bytes += size
+        can = hasattr(src, 'delete')
+        if only is None:
+            borns = [x[3] for x in safe]
+            emit('delete_plan', can_delete=can, device=src.info.get('name'), phone_files=len(files),
+                 safe=[{'b': b, 's': s} for _, b, s, _ in safe], safe_bytes=sum(x[2] for x in safe),
+                 not_backed=nb, not_backed_bytes=nb_bytes,
+                 first=f'{min(borns):%Y-%m-%d}' if borns else None, last=f'{max(borns):%Y-%m-%d}' if borns else None)
+            return 0
+        if not can:
+            emit('error', code='phone', message='Photos can only be deleted from an iPhone on the iPhone itself.')
+            return 5
+        todo = [x for x in safe if x[1] in only]
+        gone = len(only) - len(todo)
+        emit('delete_start', files=len(todo), bytes=sum(x[2] for x in todo), not_safe=gone)
+        done = failed = 0
+        freed = 0
+        for i, (p, b, size, _) in enumerate(todo, 1):
+            if not await asyncio.to_thread(read_back, b, size):
+                failed += 1
+                emit('delete_skip', b=b, i=i, n=len(todo), reason='Its backup copy could not be read back completely, so the phone copy was kept.')
+                continue
+            try:
+                await src.delete(p)
+            except PhoneError:
+                raise
+            except Exception as e:
+                failed += 1
+                emit('delete_skip', b=b, i=i, n=len(todo), reason=f'The phone did not delete it ({e}).')
+                continue
+            done += 1
+            freed += size
+            emit('deleted', b=b, i=i, n=len(todo), bytes=freed)
+        emit('delete_done', deleted=done, failed=failed, bytes=freed, not_safe=gone)
+    return 0
+
+
 # ---------------------------------------------------------------- Android tools download
 
 def cmd_get_adb(a):
@@ -1420,6 +1596,9 @@ def main():
     v.add_argument('--dest', required=True)
     v.add_argument('--report-dir')
     add_filter_args(v)
+    dl = sub.add_parser('delete')
+    dl.add_argument('--backup', required=True)
+    dl.add_argument('--only')
     a = ap.parse_args()
     if a.cmd == 'get-adb':
         try:
@@ -1435,7 +1614,7 @@ def main():
         except ImportError:
             emit('error', code='engine_missing', message='The iPhone library is not installed yet.')
             return 6
-    cmds = {'info': cmd_info, 'pair': cmd_pair, 'media': cmd_media, 'copy': cmd_copy, 'verify': cmd_verify}
+    cmds = {'info': cmd_info, 'pair': cmd_pair, 'media': cmd_media, 'copy': cmd_copy, 'verify': cmd_verify, 'delete': cmd_delete}
     try:
         return asyncio.run(cmds[a.cmd](a))
     except KeyboardInterrupt:

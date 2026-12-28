@@ -920,6 +920,35 @@ fn media_summary(app: AppHandle, opts: Option<Opts>) -> Result<Value, String> {
     last.ok_or_else(|| format!("No answer from the copy engine. {err}"))
 }
 
+/// Free up space on the phone. Without `only`: a check, nothing is deleted; it returns which backed-up
+/// files are still on the phone. With `only` (backup file paths the user confirmed): deletes the phone
+/// copies of just those, each one only after its backup copy is read back completely.
+#[tauri::command(async)]
+fn phone_delete(
+    app: AppHandle,
+    running: State<'_, Running>,
+    backup: String,
+    only: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let mut args = vec!["delete".to_string(), "--backup".into(), backup];
+    let Some(list) = only else {
+        let (_, last, err) = run_engine(&app, &args, "delete-event", None)?;
+        return last.ok_or_else(|| format!("No answer from the copy engine. {err}"));
+    };
+    if running.0.lock().unwrap().is_some() {
+        return Err("A copy is running. Wait until it has finished.".into());
+    }
+    let file = std::env::temp_dir().join(format!("abk-delete-{}.json", std::process::id()));
+    std::fs::write(&file, serde_json::to_string(&list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    args.extend(["--only".into(), file.to_string_lossy().to_string()]);
+    *running.0.lock().unwrap() = Some(0);
+    let result = run_engine(&app, &args, "delete-event", Some(&running));
+    *running.0.lock().unwrap() = None;
+    let _ = std::fs::remove_file(&file);
+    let (_, last, err) = result?;
+    last.ok_or_else(|| format!("No answer from the copy engine. {err}"))
+}
+
 #[tauri::command]
 fn default_report_dir() -> String {
     dirs::document_dir()
@@ -1048,6 +1077,7 @@ pub fn run() {
             stop_copy,
             verify_backup,
             media_summary,
+            phone_delete,
             default_report_dir,
             save_text,
             open_folder,

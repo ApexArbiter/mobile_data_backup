@@ -198,6 +198,7 @@ function go(page) {
   movePill();
   document.querySelector('main').scrollTop = 0;
   if (page === 'library' && (!lib.folder || !lib.items.length)) loadLibrary();
+  if (page !== 'library' && lib.selecting) setSelecting(false);
 }
 $$('.tab').forEach((b) => (b.onclick = () => go(b.dataset.page)));
 addEventListener('resize', movePill);
@@ -900,7 +901,10 @@ $('btn-eject').onclick = async () => {
 // ================================================================ library: your photos and videos
 const fileSrc = (p) => T.core.convertFileSrc(p);
 const WEB_IMG = /\.(jpe?g|png|gif|webp|bmp)$/i;
-const lib = { folder: '', items: [], view: [], filter: 'all', q: '', thumbs: new Map(), meta: new Map(), loading: false, tiles: new Map(), lb: -1, slide: 0 };
+const lib = { folder: '', items: [], view: [], filter: 'all', q: '', thumbs: new Map(), meta: new Map(), loading: false, tiles: new Map(), lb: -1, slide: 0,
+  selecting: false, sel: new Set(), phone: null, phoneInfo: null, phoneFor: '', checking: false, lastTap: -1 };
+// one key per file, the same however the path was written (Windows: any case, either slash)
+const keyOf = (p) => { const k = p.replace(/[\\/]+/g, '/'); return navigator.platform.startsWith('Win') ? k.toLowerCase() : k; };
 
 $$('#lib-mode button').forEach((b) => (b.onclick = () => {
   $$('#lib-mode button').forEach((x) => x.classList.toggle('on', x === b));
@@ -941,6 +945,7 @@ async function loadLibrary(folder = lib.folder || state.dest) {
   }
   if (lib.loading) return;
   lib.loading = true;
+  if (folder !== lib.folder) { lib.phone = null; lib.phoneInfo = null; lib.sel.clear(); }
   lib.folder = folder;
   renderLibFolders();
   $('lib-count').textContent = 'Loading…';
@@ -984,17 +989,20 @@ function renderLib() {
   $('lib-jump').innerHTML = '<option value="">Jump to…</option>' + groups.map((g) => `<option value="${g.k}">${esc(monthLabel(g.k))} (${n(g.list.length)})</option>`).join('');
   const html = [];
   for (const g of groups) {
-    html.push(`<section class="lib-month" id="m-${g.k}"><h3>${esc(monthLabel(g.k))}<span>${n(g.list.length)}</span></h3><div class="lib-tiles">`);
+    html.push(`<section class="lib-month" id="m-${g.k}"><h3>${esc(monthLabel(g.k))}<span>${n(g.list.length)}</span><button class="m-sel" data-k="${g.k}">Select</button></h3><div class="lib-tiles">`);
     for (const i of g.list) {
       const it = lib.view[i];
       const ext = (it.name.split('.').pop() || '').toUpperCase();
-      html.push(`<button class="lt" data-i="${i}" title="${esc(it.name)}"><span class="ph">${esc(ext)}</span>${
+      const k = keyOf(it.path), onp = lib.phone?.has(k);
+      html.push(`<button class="lt${onp ? ' onphone' : ''}${lib.sel.has(k) ? ' sel' : ''}" data-i="${i}" title="${esc(it.name)}"><span class="ph">${esc(ext)}</span><span class="selmark"><svg><use href="#i-check"/></svg></span>${
+        onp ? '<span class="badge b-phone" title="Also still on the phone"><svg><use href="#i-phone"/></svg></span>' : ''}${
         it.kind === 'video' ? '<span class="badge b-video"><svg><use href="#i-play"/></svg><span class="dur"></span></span>' : ''}${
         it.edited ? '<span class="badge b-edit">Edited</span>' : ''}</button>`);
     }
     html.push('</div></section>');
   }
   $('lib-grid').innerHTML = html.join('');
+  updateMonthButtons();
   lib.tiles.clear();
   tileObs?.disconnect();
   tileObs = new IntersectionObserver(onTilesSeen, { rootMargin: '600px 0px' });
@@ -1046,6 +1054,7 @@ listen('thumb-event', (e) => {
 const vq = []; let vBusy = false;
 function videoThumb(it) { if (!vq.includes(it)) vq.push(it); if (!vBusy) nextVideoThumb(); }
 function nextVideoThumb() {
+  if (lib.lb >= 0 && lib.view[lib.lb]?.kind === 'video') { vBusy = false; return; }  // let the open video have the disk
   const it = vq.shift();
   if (!it) { vBusy = false; return; }
   vBusy = true;
@@ -1085,7 +1094,14 @@ function paintTile(el, path) {
   const m = lib.meta.get(path);
   if (m?.duration) { const d = el.querySelector('.dur'); if (d) d.textContent = fmtDur(m.duration); }
 }
-$('lib-grid').onclick = (e) => { const t = e.target.closest('.lt'); if (t) lbOpen(Number(t.dataset.i)); };
+$('lib-grid').onclick = (e) => {
+  const m = e.target.closest('.m-sel');
+  if (m) { selectMonth(m.dataset.k); return; }
+  const t = e.target.closest('.lt');
+  if (!t) return;
+  if (lib.selecting) { if (!dragSel.moved) tapTile(t, e.shiftKey); return; }
+  lbOpen(Number(t.dataset.i));
+};
 $$('#lib-filter button').forEach((b) => (b.onclick = () => {
   lib.filter = b.dataset.v;
   $$('#lib-filter button').forEach((x) => x.classList.toggle('on', x === b));
@@ -1116,6 +1132,7 @@ function lbClose() {
   document.body.style.overflow = '';
   const el = lib.tiles.get(lib.view[lib.lb]?.path);
   lib.lb = -1;
+  if (vq.length && !vBusy) nextVideoThumb();
   el?.focus({ preventScroll: false });
 }
 function lbGo(d) {
@@ -1135,8 +1152,28 @@ function lbShow() {
   if (it.kind === 'video') {
     box.innerHTML = '';
     const v = document.createElement('video');
-    v.controls = true; v.autoplay = true; v.playsInline = true; v.preload = 'metadata';
+    v.controls = true; v.playsInline = true; v.preload = 'auto';
     if (lib.thumbs.has(it.path)) v.poster = lib.thumbs.get(it.path);
+    // Start only when enough is loaded, from a fresh first frame. Starting at once made the sound run
+    // ahead while the picture froze, until the user went back to the start.
+    const spin = document.createElement('div'); spin.className = 'vload'; spin.innerHTML = '<i></i>';
+    let started = false, ready = false;
+    const begin = () => {
+      if (started || !ready || lib.view[lib.lb] !== it) return;
+      started = true; spin.remove();
+      v.play().catch(() => {});
+    };
+    v.addEventListener('loadeddata', () => {
+      v.addEventListener('seeked', () => {
+        ready = true;
+        if (v.readyState >= 4) begin();
+        else { v.addEventListener('canplaythrough', begin, { once: true }); setTimeout(begin, 2500); }
+      }, { once: true });
+      v.currentTime = 0;
+    }, { once: true });
+    v.addEventListener('play', () => { started = true; spin.remove(); });
+    v.addEventListener('waiting', () => { if (started && !spin.isConnected) box.append(spin); });
+    v.addEventListener('playing', () => spin.remove());
     v.onerror = () => {
       box.innerHTML = `<div class="lb-msg"><svg><use href="#i-play"/></svg><b>This video can’t play inside the app.</b>
         <span>Open it in your video player instead.</span><button class="btn primary" id="lb-open2">Open in video player</button></div>`;
@@ -1144,8 +1181,9 @@ function lbShow() {
     };
     v.onended = () => { if (lib.slide) lbGo(1); };
     v.src = fileSrc(it.path);
-    box.append(v);
+    box.append(v, spin);
   } else {
+    if (vq.length && !vBusy) setTimeout(nextVideoThumb, 50);
     const img = new Image();
     img.alt = it.name;
     if (lib.thumbs.has(it.path)) { img.src = lib.thumbs.get(it.path); img.className = 'blur'; }
@@ -1254,6 +1292,270 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault(); e.stopImmediatePropagation();
 }, true);
+
+// ================================================================ library: select, free up space on the phone
+// Only phone files whose backup copy is complete can be deleted; the engine checks each one again,
+// reads its backup copy back, and only then deletes the phone copy. The backup itself is never touched.
+const isIphone = () => S.source !== 'android';
+const dragSel = { on: false, moved: false, to: true, start: -1, seen: new Set() };
+
+function setSelecting(on) {
+  lib.selecting = on;
+  document.body.classList.toggle('selecting', on);
+  $('lib-grid').classList.toggle('selecting', on);
+  $('sel-bar').classList.toggle('show', on);
+  $('btn-select').classList.toggle('on', on);
+  $('btn-select').lastChild.textContent = on ? 'Cancel' : 'Select';
+  if (!on) { lib.sel.clear(); $$('.lt.sel', $('lib-grid')).forEach((el) => el.classList.remove('sel')); }
+  else if (!phoneReady() && !lib.checking) checkPhone();
+  updateSelBar();
+}
+function phoneReady() { return !!(lib.phone && lib.phoneFor === S.source + '|' + lib.folder); }
+async function checkPhone() {
+  if (!lib.folder) return;
+  lib.checking = true; lib.phoneErr = ''; lib.checkText = ''; updateSelBar();
+  try {
+    if (!phoneOk()) {
+      const d = engineFor() ? await invoke('device_info').catch(() => null) : null;
+      if (!d?.connected || !d?.paired) throw new Error(`Connect and unlock your ${PH()} to see which photos are still on it.`);
+    }
+    const m = await invoke('phone_delete', { backup: lib.folder, only: null });
+    if (m.event !== 'delete_plan') throw new Error(m.message || 'The phone could not be checked.');
+    lib.phone = new Map(m.safe.map((x) => [keyOf(x.b), x]));
+    lib.phoneInfo = m; lib.phoneFor = S.source + '|' + lib.folder;
+    markPhoneTiles();
+  } catch (err) { lib.phone = null; lib.phoneErr = String(err.message || err); }
+  lib.checking = false;
+  updateSelBar();
+}
+function markPhoneTiles() {
+  $('lib-grid').classList.toggle('checked', !!lib.phone);
+  for (const [path, el] of lib.tiles) {
+    const on = !!lib.phone?.has(keyOf(path));
+    el.classList.toggle('onphone', on);
+    const b = el.querySelector('.b-phone');
+    if (on && !b) el.insertAdjacentHTML('beforeend', '<span class="badge b-phone" title="Also still on the phone"><svg><use href="#i-phone"/></svg></span>');
+    if (!on && b && !el.classList.contains('freed')) b.remove();
+  }
+  updateMonthButtons();
+}
+function setSel(el, on) {
+  const it = lib.view[el.dataset.i]; if (!it) return false;
+  const k = keyOf(it.path);
+  if (on && lib.phone && !lib.phone.has(k)) return false;  // not on the phone: nothing to delete
+  if (on) lib.sel.add(k); else lib.sel.delete(k);
+  el.classList.toggle('sel', on);
+  return true;
+}
+function tapTile(el, shift) {
+  const i = Number(el.dataset.i);
+  if (shift && lib.lastTap >= 0) {
+    const [a, b] = [Math.min(i, lib.lastTap), Math.max(i, lib.lastTap)];
+    for (let j = a; j <= b; j++) { const t = lib.tiles.get(lib.view[j].path); if (t) setSel(t, true); }
+  } else {
+    const it = lib.view[i];
+    const want = !lib.sel.has(keyOf(it.path));
+    if (!setSel(el, want)) { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); toast('This one is not on the phone (or its backup copy does not match), so there is nothing to delete.'); }
+  }
+  lib.lastTap = i;
+  updateSelBar(true);
+}
+function selectMonth(k) {
+  const els = $$('.lt', $('m-' + k));
+  const allOn = els.every((el) => el.classList.contains('sel') || (lib.phone && !lib.phone.has(keyOf(lib.view[el.dataset.i].path))));
+  els.forEach((el) => setSel(el, !allOn));
+  updateSelBar(true);
+}
+function updateMonthButtons() {
+  $$('.lib-month').forEach((sec) => {
+    const b = sec.querySelector('.m-sel'); if (!b) return;
+    const els = $$('.lt', sec);
+    const pick = els.filter((el) => !lib.phone || lib.phone.has(keyOf(lib.view[el.dataset.i].path)));
+    b.textContent = pick.length && pick.every((el) => el.classList.contains('sel')) ? 'Deselect' : 'Select';
+    b.disabled = !pick.length;
+  });
+}
+function selStats(keys) {
+  const byKey = new Map(lib.items.map((it) => [keyOf(it.path), it]));
+  let photos = 0, videos = 0, bytes = 0;
+  for (const k of keys) { const it = byKey.get(k); if (!it) continue; it.kind === 'video' ? videos++ : photos++; bytes += it.size; }
+  return { photos, videos, bytes, byKey };
+}
+function updateSelBar(bump) {
+  if (!lib.selecting) return;
+  const nSel = lib.sel.size;
+  const c = $('sel-count');
+  c.textContent = nSel ? `${n(nSel)} selected · ${fmtBytes(selStats(lib.sel).bytes)}` : 'Tap photos to select them';
+  if (bump) { c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
+  const info = lib.phoneInfo;
+  $('sel-sub').textContent = lib.checking ? (lib.checkText || `Checking which photos are still on the ${PH()}…`)
+    : lib.phoneErr ? lib.phoneErr
+    : phoneReady() ? `${n(lib.phone.size)} in this backup are still on the ${PH()} (${fmtBytes(info.safe_bytes)}). Drag across photos or use Shift to select many.`
+    : 'Drag across photos or use Shift to select many.';
+  $('sel-phone').disabled = !phoneReady() || !lib.phone.size;
+  $('sel-clear').disabled = !nSel;
+  const del = $('sel-delete');
+  del.disabled = !nSel || !phoneReady();
+  del.querySelector('span').textContent = isIphone() ? 'How to delete on iPhone' : nSel ? `Delete ${n(nSel)} from phone` : 'Delete from phone';
+  updateMonthButtons();
+}
+$('btn-select').onclick = () => setSelecting(!lib.selecting);
+$('sel-done').onclick = () => setSelecting(false);
+$('sel-clear').onclick = () => { lib.sel.clear(); $$('.lt.sel', $('lib-grid')).forEach((el) => el.classList.remove('sel')); updateSelBar(true); };
+$('sel-phone').onclick = () => {
+  if (!phoneReady()) return;
+  for (const k of lib.phone.keys()) lib.sel.add(k);
+  for (const [path, el] of lib.tiles) if (lib.sel.has(keyOf(path))) el.classList.add('sel');
+  updateSelBar(true);
+};
+$('btn-free').onclick = async () => {
+  if (!lib.selecting) setSelecting(true);
+  if (!phoneReady()) await checkPhone();
+  if (!phoneReady()) { if (lib.phoneErr) toast(lib.phoneErr, 'bad', 6000); return; }
+  if (!lib.phone.size) { openDel('none'); return; }
+  $('sel-phone').click();
+  openDel();
+};
+$('sel-delete').onclick = () => openDel();
+
+// drag across tiles to select many, like on a phone
+$('lib-grid').addEventListener('pointerdown', (e) => {
+  const t = e.target.closest('.lt');
+  dragSel.moved = false;
+  if (!lib.selecting || !t || e.button !== 0) return;
+  dragSel.on = true; dragSel.start = Number(t.dataset.i); dragSel.seen = new Set([t]);
+  dragSel.to = !lib.sel.has(keyOf(lib.view[t.dataset.i].path));
+});
+addEventListener('pointermove', (e) => {
+  if (!dragSel.on) return;
+  const t = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.lt');
+  if (!t || dragSel.seen.has(t)) return;
+  if (!dragSel.moved) { dragSel.moved = true; setSel(lib.tiles.get(lib.view[dragSel.start].path), dragSel.to); }
+  dragSel.seen.add(t);
+  setSel(t, dragSel.to);
+  updateSelBar();
+});
+addEventListener('pointerup', () => { if (dragSel.on && dragSel.moved) updateSelBar(true); dragSel.on = false; setTimeout(() => (dragSel.moved = false), 0); });
+document.addEventListener('keydown', (e) => {
+  if (!lib.selecting || lib.lb >= 0 || !$('del-dlg').classList.contains('hidden')) return;
+  if (e.key === 'Escape') { setSelecting(false); e.preventDefault(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) {
+    for (const [, el] of lib.tiles) setSel(el, true);
+    updateSelBar(true); e.preventDefault();
+  }
+});
+
+// ---------------------------------------------------------------- the delete dialog
+let delRun = null;
+function closeDel() { if (delRun?.busy) return; $('del-dlg').classList.add('hidden'); delRun = null; }
+$('del-cancel').onclick = () => { if (delRun?.busy) { invoke('stop_copy').catch(() => {}); $('del-cancel').disabled = true; $('del-cancel').textContent = 'Stopping…'; } else closeDel(); };
+$('del-dlg').onclick = (e) => { if (e.target === $('del-dlg')) closeDel(); };
+$('del-ok').onchange = () => { $('del-go').disabled = !$('del-ok').checked; };
+
+function delDialog({ icon = '', title, text, stats = '', warn = '', warnInfo = false, list = null, confirm = false, go = '', cancel = 'Cancel' }) {
+  $('del-ico').className = 'dlg-ico ' + icon;
+  $('del-ico').innerHTML = `<svg><use href="#${icon === 'ok' ? 'i-check' : icon === 'info' ? 'i-phone' : 'i-trash'}"/></svg>`;
+  $('del-title').textContent = title;
+  $('del-text').innerHTML = text;
+  $('del-stats').innerHTML = stats;
+  $('del-warn').innerHTML = warn; $('del-warn').classList.toggle('info', warnInfo);
+  $('del-list-box').classList.toggle('hidden', !list);
+  if (list) {
+    $('del-list-sum').textContent = `See the ${n(list.length)} file names`;
+    $('del-list').innerHTML = list.slice(0, 3000).map((x) => `<li>${esc(x)}</li>`).join('') + (list.length > 3000 ? `<li>… and ${n(list.length - 3000)} more</li>` : '');
+    $('del-list-box').open = false;
+  }
+  $('del-ok-row').classList.toggle('hidden', !confirm);
+  $('del-ok').checked = false;
+  $('del-prog').classList.add('hidden');
+  $('del-go').classList.toggle('hidden', !go);
+  $('del-go').textContent = go; $('del-go').disabled = confirm;
+  $('del-cancel').textContent = cancel; $('del-cancel').disabled = false;
+  $('del-dlg').classList.remove('hidden');
+}
+function openDel(kind) {
+  const info = lib.phoneInfo || {};
+  const dev = info.device || PH();
+  if (kind === 'none' || (phoneReady() && !lib.phone.size)) {
+    delDialog({ icon: 'ok', title: 'Nothing to free up', cancel: 'Close',
+      text: `None of the photos in this backup are still on <b>${esc(dev)}</b>.` + (info.not_backed ? ` ${n(info.not_backed)} files on the phone are not in this backup yet: back them up first.` : '') });
+    return;
+  }
+  if (isIphone()) { iphoneHelp(); return; }
+  const keys = [...lib.sel].filter((k) => lib.phone.has(k));
+  if (!keys.length) return;
+  const st = selStats(keys);
+  const notOn = lib.sel.size - keys.length;
+  delDialog({
+    title: `Delete ${n(keys.length)} ${keys.length === 1 ? 'item' : 'items'} from ${dev}?`,
+    text: `They stay in your backup in <b>${esc(base(lib.folder))}</b>. Before deleting each one, the app reads its backup copy back to make sure it is complete. Anything it is not sure about stays on the phone.`,
+    stats: `<span><b>${n(st.photos)}</b> photos</span><span><b>${n(st.videos)}</b> videos</span><span>Frees <b>${fmtBytes(st.bytes)}</b></span>`,
+    warn: `This deletes them from the phone for good. Files deleted over the cable do not go to the phone’s “Recently deleted”.${notOn ? `<br>${n(notOn)} selected items are not on the phone and are left alone.` : ''}`,
+    list: keys.map((k) => st.byKey.get(k)?.name || k),
+    confirm: true, go: `Delete ${n(keys.length)} from phone`,
+  });
+  $('del-go').onclick = () => runDelete(keys.map((k) => lib.phone.get(k).b));
+}
+function iphoneHelp() {
+  const i = lib.phoneInfo || {};
+  const all = !i.not_backed;
+  const until = i.last ? new Date(i.last + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'long' }) : '';
+  delDialog({
+    icon: 'info', title: 'Free up space on your iPhone', cancel: 'Close',
+    text: `<b>${n(i.safe.length)}</b> photos and videos on your iPhone (${fmtBytes(i.safe_bytes)}) are safely in this backup` +
+      (i.first ? `, taken from ${esc(new Date(i.first + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'long' }))} to ${esc(until)}.` : '.') +
+      (all ? ' Everything on the iPhone is backed up.' : ` <b>${n(i.not_backed)}</b> are not backed up yet (${fmtBytes(i.not_backed_bytes)}): back them up first.`),
+    warn: `Apple only lets the iPhone itself delete photos properly. Deleting them over the cable would leave blank, broken photos in the Photos app, so this app doesn’t do it.
+      <ul class="steps"><li>On the iPhone open <b>Photos</b>, tap <b>Select</b>, and slide your finger across the photos${all ? '' : ` up to ${esc(until)}`}.</li>
+      <li>Tap the <b>bin</b>, then empty <b>Recently Deleted</b> (under Utilities) to get the space back.</li>
+      <li>If <b>iCloud Photos</b> is on, this also deletes them from iCloud and your other devices.</li></ul>`,
+    warnInfo: true,
+  });
+}
+async function runDelete(paths) {
+  delRun = { busy: true, n: paths.length, done: 0, skipped: [], bytes: 0 };
+  $('del-ok-row').classList.add('hidden');
+  $('del-go').classList.add('hidden');
+  $('del-prog').classList.remove('hidden');
+  $('del-bar').style.width = '0';
+  $('del-prog-text').textContent = `Checking the ${PH()}…`;
+  $('del-cancel').textContent = 'Stop';
+  log(`Deleting ${n(paths.length)} files from the phone (backed up in ${lib.folder})`);
+  let res = null, err = null;
+  try { res = await invoke('phone_delete', { backup: lib.folder, only: paths }); } catch (e) { err = String(e); }
+  delRun.busy = false;
+  const d = delRun;
+  log(`Deleted ${n(d.done)} files from the phone (${fmtBytes(d.bytes)} freed)` + (d.skipped.length ? `, kept ${n(d.skipped.length)}` : ''));
+  lib.sel.clear(); $$('.lt.sel', $('lib-grid')).forEach((el) => el.classList.remove('sel'));
+  updateSelBar();
+  const stopped = res?.event === 'stopped';
+  const failed = err || (res?.event === 'error' ? res.message : '');
+  delDialog({
+    icon: failed ? '' : 'ok',
+    title: failed ? 'Stopped' : stopped ? 'Stopped' : `Freed ${fmtBytes(d.bytes)} on the phone`,
+    text: (failed ? esc(failed) + '<br>' : '') + `${n(d.done)} of ${n(d.n)} deleted from the phone. They are all still in your backup.`,
+    warn: d.skipped.length ? `${n(d.skipped.length)} kept on the phone:<br>` + d.skipped.slice(0, 6).map((x) => `• ${esc(base(x.b))}: ${esc(x.reason)}`).join('<br>') : '',
+    cancel: 'Close',
+  });
+  if (d.done) toast(`Freed ${fmtBytes(d.bytes)} on the phone`, 'ok');
+}
+listen('delete-event', (e) => {
+  const m = e.payload;
+  if (m.event === 'scan' && lib.checking) { lib.checkText = `Checking the ${PH()}… ${n(m.files)} files`; updateSelBar(); }
+  if (!delRun) return;
+  if (m.event === 'scan') $('del-prog-text').textContent = `Checking the ${PH()}… ${n(m.files)} files`;
+  else if (m.event === 'delete_start') $('del-prog-text').textContent = `Deleting 0 of ${n(m.files)}…`;
+  else if (m.event === 'deleted' || m.event === 'delete_skip') {
+    if (m.event === 'deleted') {
+      delRun.done++; delRun.bytes = m.bytes;
+      const k = keyOf(m.b);
+      lib.phone?.delete(k);
+      for (const [path, el] of lib.tiles) if (keyOf(path) === k) { el.classList.remove('onphone', 'sel'); el.classList.add('freed'); setTimeout(() => { el.querySelector('.b-phone')?.remove(); el.classList.remove('freed'); }, 1300); }
+    } else delRun.skipped.push(m);
+    $('del-bar').style.width = (100 * m.i / m.n).toFixed(1) + '%';
+    $('del-prog-text').textContent = `Deleting ${n(m.i)} of ${n(m.n)}… ${fmtBytes(delRun.bytes)} freed`;
+  }
+});
 
 // ================================================================ library: phone summary
 let metric = 'files';

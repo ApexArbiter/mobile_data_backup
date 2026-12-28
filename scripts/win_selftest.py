@@ -22,4 +22,19 @@ part = src.with_name('out.part')
 m._call(m._read_stream, 'x/sample.bin', part)
 a, b = hashlib.sha256(src.read_bytes()).hexdigest(), hashlib.sha256(part.read_bytes()).hexdigest()
 print('direct read', 'OK' if a == b else 'MISMATCH', part.stat().st_size)
-sys.exit(0 if a == b else 1)
+if a != b:
+    sys.exit(1)
+
+# silent delete (used to free up space on Android phones): no window, file gone
+victim = src.with_name('delete-me.bin')
+victim.write_bytes(b'x' * 1000)
+
+
+class Fake2:
+    Path = str(victim)
+
+
+m.items['x/delete-me.bin'] = Fake2()
+m.delete('x/delete-me.bin')
+print('silent delete', 'OK' if not victim.exists() else 'FILE STILL THERE')
+sys.exit(0 if not victim.exists() else 1)
