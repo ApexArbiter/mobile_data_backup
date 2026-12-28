@@ -1,6 +1,6 @@
 [package]
 name = "iphone-photo-backup-setup"
-version = "1.5.1"
+version = "1.5.2"
 description = "Installer for iPhone Photo Backup"
 edition = "2021"
 

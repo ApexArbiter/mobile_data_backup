@@ -3,6 +3,13 @@
 Every version of Photo Backup. The newest is at the top.
 Version numbers follow MAJOR.MINOR.PATCH: a bigger MINOR adds features, a bigger PATCH only fixes things.
 
+## [1.5.2] - 2026-12-28
+
+### Fixed
+- Windows, Android: the Windows "Copying…" window no longer pops up for every file. The app now reads each file straight from the phone itself, and its own progress bar shows it.
+- Reading the list of files on the phone now shows a live count ("Counting files on the phone… 120"), and it is faster.
+- The green tick at the end of a backup now sits in the middle of the circle.
+
 ## [1.5.1] - 2026-12-28
 
 ### Fixed
